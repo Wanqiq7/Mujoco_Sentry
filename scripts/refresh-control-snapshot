@@ -1,0 +1,26 @@
+#!/bin/sh
+# Explicit maintenance action. Never called by CMake or by the simulator.
+set -eu
+source_root=${1:?Usage: refresh-control-snapshot /path/to/PLDX_Template_mc02}
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for module in Gimbal Chassis PowerControl; do
+  test -f "$source_root/tools/vendor/$module/$module.hpp"
+done
+staging=$(mktemp -d "$root/third_party/.refresh.XXXXXX")
+trap 'rm -rf -- "$staging"' EXIT HUP INT TERM
+for module in Gimbal Chassis PowerControl; do
+  cp -a "$source_root/tools/vendor/$module" "$staging/$module"
+done
+for module in Gimbal Chassis PowerControl; do
+  destination="$root/third_party/pldx/Modules/GUET-PLDX/$module"
+  rm -rf -- "$destination"
+  mv "$staging/$module" "$destination"
+done
+{
+  git -C "$source_root" rev-parse HEAD
+  git -C "$source_root" status --short
+  for module in Gimbal Chassis PowerControl; do
+    git -C "$source_root/Modules/GUET-PLDX/$module" rev-parse HEAD
+  done
+} > "$root/third_party/control-source-state.txt"
+printf '%s\n' 'Snapshot copied. Reconfigure, build, run CTest and review the source hashes before accepting it.'

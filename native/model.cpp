@@ -1,0 +1,189 @@
+#include "model.hpp"
+
+#include <mujoco/mujoco.h>
+#include <tinyxml2.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+namespace sentry {
+namespace {
+namespace fs = std::filesystem;
+using tinyxml2::XMLElement;
+XMLElement* required(XMLElement* parent, const char* name) {
+  auto* child = parent ? parent->FirstChildElement(name) : nullptr;
+  if (!child) throw std::runtime_error(std::string("Missing XML element: ") + name);
+  return child;
+}
+std::string attr(XMLElement* element, const char* name) {
+  const char* value = element ? element->Attribute(name) : nullptr;
+  if (!value) throw std::runtime_error(std::string("Missing XML attribute: ") + name);
+  return value;
+}
+XMLElement* named(XMLElement* root, const char* type, const std::string& name) {
+  if (!root) return nullptr;
+  if (std::string(root->Name()) == type && root->Attribute("name") &&
+      name == root->Attribute("name"))
+    return root;
+  for (auto* el = root->FirstChildElement(); el; el = el->NextSiblingElement())
+    if (auto* found = named(el, type, name)) return found;
+  return nullptr;
+}
+void load(tinyxml2::XMLDocument& doc, const fs::path& file) {
+  if (doc.LoadFile(file.c_str()) != tinyxml2::XML_SUCCESS)
+    throw std::runtime_error("Cannot load " + file.string() + ": " + doc.ErrorStr());
+}
+// MuJoCo's STL decoder caps each mesh at 200k triangles. OBJ supports the
+// complete CAD visual surface. Convert only oversized binary STLs, without
+// decimation or changing vertices, so --full-mesh preserves all triangles.
+fs::path compatible_mesh(const fs::path& source, const fs::path& output) {
+  if (source.extension() != ".stl") return source;
+  std::ifstream input(source, std::ios::binary);
+  input.seekg(80);
+  uint32_t triangles = 0;
+  input.read(reinterpret_cast<char*>(&triangles), 4);
+  if (!input || triangles <= 200000) return source;
+  if (fs::file_size(source) != 84ULL + 50ULL * triangles)
+    throw std::runtime_error("Invalid binary STL: " + source.string());
+  fs::create_directories(fs::absolute(output).parent_path());
+  auto converted = fs::absolute(output).parent_path() / (source.stem().string() + ".obj");
+  std::ofstream obj(converted);
+  obj << std::setprecision(9);
+  for (uint32_t i = 0; i < triangles; ++i) {
+    float data[12];
+    uint16_t attribute;
+    input.read(reinterpret_cast<char*>(data), sizeof(data));
+    input.read(reinterpret_cast<char*>(&attribute), 2);
+    for (int v = 0; v < 3; ++v)
+      obj << "v " << data[3 + 3 * v] << ' ' << data[4 + 3 * v] << ' ' << data[5 + 3 * v] << '\n';
+    obj << "f " << 3ULL * i + 1 << ' ' << 3ULL * i + 2 << ' ' << 3ULL * i + 3 << '\n';
+  }
+  if (!input || !obj)
+    throw std::runtime_error("Failed to convert full CAD mesh: " + source.string());
+  return converted;
+}
+}  // namespace
+void build_model(const fs::path& assets, const fs::path& cad, const fs::path& output,
+                 bool full_mesh, const Terrain& terrain) {
+  tinyxml2::XMLDocument scene, urdf;
+  load(scene, assets / "scene-template.xml");
+  load(urdf, cad / "360_asm.urdf");
+  auto* root = required(&*scene.RootElement(), "asset");
+  auto* robot = urdf.RootElement();
+  for (auto* link = robot->FirstChildElement("link"); link;
+       link = link->NextSiblingElement("link")) {
+    const auto name = attr(link, "name");
+    auto* body = named(scene.RootElement(), "body", name);
+    auto* inertial = link->FirstChildElement("inertial");
+    if (body && inertial) {
+      auto* target = required(body, "inertial");
+      auto* origin = inertial->FirstChildElement("origin");
+      target->SetAttribute("pos",
+                           origin && origin->Attribute("xyz") ? origin->Attribute("xyz") : "0 0 0");
+      target->SetAttribute("mass", attr(required(inertial, "mass"), "value").c_str());
+      auto* tensor = required(inertial, "inertia");
+      std::ostringstream values;
+      for (const auto* field : {"ixx", "iyy", "izz", "ixy", "ixz", "iyz"})
+        values << attr(tensor, field) << ' ';
+      target->SetAttribute("fullinertia", values.str().c_str());
+      // This CAD's inertial frames are aligned. Reject unsupported rotations
+      // explicitly rather than silently interpreting the tensor in another frame.
+      if (origin && origin->Attribute("rpy")) {
+        std::istringstream angles(origin->Attribute("rpy"));
+        double r = 0, p = 0, y = 0;
+        angles >> r >> p >> y;
+        if (r != 0 || p != 0 || y != 0)
+          throw std::runtime_error("Rotated CAD inertial frame requires tensor rotation: " + name);
+      }
+    }
+    auto* visual = link->FirstChildElement("visual");
+    if (!visual) continue;
+    auto* geometry = visual->FirstChildElement("geometry");
+    auto* mesh = geometry ? geometry->FirstChildElement("mesh") : nullptr;
+    if (!mesh) continue;
+    auto* target = named(root, "mesh", "mesh_" + name);
+    if (!target) throw std::runtime_error("Unsupported visual CAD link: " + name);
+    fs::path file = cad / attr(mesh, "filename");
+    const auto simplified = cad / "meshes" / "folding" / file.filename();
+    if (!full_mesh && fs::exists(simplified)) file = simplified;
+    if (!fs::exists(file)) throw std::runtime_error("Missing mesh: " + file.string());
+    file = compatible_mesh(file, output);
+    target->SetAttribute("file",
+                         fs::relative(fs::absolute(file), fs::absolute(output).parent_path())
+                             .generic_string()
+                             .c_str());
+  }
+  for (auto* joint = robot->FirstChildElement("joint"); joint;
+       joint = joint->NextSiblingElement("joint")) {
+    const auto name = attr(joint, "name");
+    auto* target = named(scene.RootElement(), "joint", name);
+    if (!target) {
+      // MID360 is fixed; the massless yaw intermediate is collapsed into yaw_base.
+      if (name == "yaw_joint6")
+        target = named(scene.RootElement(), "body", "MID360");
+      else
+        continue;
+    }
+    auto* body = std::string(target->Name()) == "body" ? target : target->Parent()->ToElement();
+    if (auto* origin = joint->FirstChildElement("origin")) {
+      if (origin->Attribute("xyz")) body->SetAttribute("pos", origin->Attribute("xyz"));
+      if (origin->Attribute("rpy")) {
+        std::istringstream angles(origin->Attribute("rpy"));
+        double r = 0, p = 0, y = 0;
+        angles >> r >> p >> y;
+        if (r != 0 || p != 0 || y != 0)
+          throw std::runtime_error("Unsupported nonzero CAD joint origin rotation: " + name);
+      }
+    }
+    if (auto* axis = joint->FirstChildElement("axis");
+        axis && std::string(target->Name()) == "joint")
+      target->SetAttribute("axis", attr(axis, "xyz").c_str());
+  }
+  scene.RootElement()->FirstChildElement("option")->SetAttribute("timestep", "0.0001");
+  auto* custom = scene.RootElement()->FirstChildElement("custom");
+  if (!custom) {
+    custom = scene.NewElement("custom");
+    scene.RootElement()->InsertEndChild(custom);
+  }
+  auto* numeric = scene.NewElement("numeric");
+  numeric->SetAttribute("name", "sentry_terrain");
+  std::ostringstream metadata;
+  metadata << std::setprecision(17) << terrain.start << ' ' << terrain.y << ' ' << terrain.width
+           << ' ' << terrain.gentle_length << ' ' << terrain.main_length << ' '
+           << terrain.platform_length << ' ' << terrain.gentle_deg << ' ' << terrain.main_deg;
+  numeric->SetAttribute("data", metadata.str().c_str());
+  custom->InsertEndChild(numeric);
+  double start = terrain.start, height = 0;
+  const std::array<const char*, 3> sections = {"gentle", "main", "platform"};
+  const std::array<double, 3> lengths = {terrain.gentle_length, terrain.main_length,
+                                         terrain.platform_length};
+  const std::array<double, 3> slopes = {std::tan(terrain.gentle_deg * M_PI / 180),
+                                        std::tan(terrain.main_deg * M_PI / 180), 0};
+  for (int i = 0; i < 3; ++i) {
+    double end = start + lengths[i], top = height + lengths[i] * slopes[i];
+    std::ostringstream vertices;
+    vertices << std::setprecision(17);
+    for (double y : {terrain.y - terrain.width / 2, terrain.y + terrain.width / 2}) {
+      vertices << start << ' ' << y << " -0.035 " << start << ' ' << y << ' ' << height << ' ';
+      vertices << end << ' ' << y << " -0.035 " << end << ' ' << y << ' ' << top << ' ';
+    }
+    const std::string name = std::string("ramp_") + sections[i];
+    named(root, "mesh", name)->SetAttribute("vertex", vertices.str().c_str());
+    std::ostringstream label;
+    label << (start + end) / 2 << ' ' << terrain.y + terrain.width / 2 << ' '
+          << (height + top) / 2 + .03;
+    named(scene.RootElement(), "site", name + "_label")->SetAttribute("pos", label.str().c_str());
+    start = end;
+    height = top;
+  }
+  if (!output.parent_path().empty()) fs::create_directories(output.parent_path());
+  if (scene.SaveFile(output.c_str()) != tinyxml2::XML_SUCCESS)
+    throw std::runtime_error("Cannot write model: " + output.string());
+}
+}  // namespace sentry

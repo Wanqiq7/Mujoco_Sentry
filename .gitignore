@@ -1,0 +1,69 @@
+# Out-of-source CMake builds and relocatable installation packages.
+/build*/
+/cmake-build-*/
+/dist/
+
+# CMake/Ninja state, including accidental in-source builds.
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+install_manifest*.txt
+compile_commands.json
+build.ninja
+rules.ninja
+.ninja_deps
+.ninja_log
+CMakeUserPresets.json
+
+# Compiler, linker and coverage products. CAD meshes remain versioned.
+*.o
+*.obj
+!assets/**/*.obj
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+
+# Local simulation outputs; keep reference CSVs, images and logs in validation/.
+/output/
+/renders/
+/validation/generated/
+MUJOCO_LOG.TXT
+*.run.txt
+
+# Local caches, inspection data and temporary firmware baseline checkout.
+/.cache/
+/.inspect/
+/.scratch/firmware-baseline/
+__pycache__/
+*.py[cod]
+/.venv/
+/venv/
+
+# Machine-specific environment; example configuration may be shared.
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.sample
+
+# Editor and desktop state. Keep shared formatting configuration tracked.
+/.vscode/
+/.idea/
+/.clangd
+.clangd/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

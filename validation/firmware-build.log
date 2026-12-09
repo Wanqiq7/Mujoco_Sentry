@@ -1,0 +1,43 @@
+[1/3] Skip clang-format.
+[2/3] Generating the static XRobot entry...
+User/xrobot_main.hpp for User/RobotConfig/sentry.yaml is unchanged
+[2/3] Configuring /home/wanqiq/Sentry/PLDX_Template_mc02/build/sentry...
+Warning: Some bundles are not installed. Run 'cube bundle install --project' to install them.
+Build type: Debug
+-- Normalized LIBXR_SYSTEM: FreeRTOS -> freertos
+-- Cross compiling.
+-- Platform: freertos
+CMake Deprecation Warning at Middlewares/Third_Party/LibXR/lib/Eigen/CMakeLists.txt:29 (cmake_policy):
+  The OLD behavior for policy CMP0146 will be removed from a future version
+  of CMake.
+
+  The cmake-policies(7) manual explains that the OLD behaviors of all
+  policies are deprecated and that a policy should be set to OLD only under
+  specific short-term circumstances.  Projects should be ported to the NEW
+  behavior and not rely on setting a policy to OLD.
+
+
+-- 
+-- Configured Eigen 3.4.90
+-- 
+-- XRobot product: User/RobotConfig/sentry.yaml
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/wanqiq/Sentry/PLDX_Template_mc02/build/sentry
+[3/3] Building /home/wanqiq/Sentry/PLDX_Template_mc02/build/sentry...
+Warning: Some bundles are not installed. Run 'cube bundle install --project' to install them.
+[0/2] Re-checking globbed directories...
+[1/4] Checking that the generated XRobot entry is up to date
+[2/4] Building CXX object CMakeFiles/CtrBoard-H7_ALL.dir/User/app_main.cpp.obj
+[3/4] Linking CXX executable CtrBoard-H7_ALL.elf
+Memory region         Used Size  Region Size  %age Used
+         DTCMRAM:       41248 B       128 KB     31.47%
+          RAM_D1:      105796 B       320 KB     32.29%
+          RAM_D2:          0 GB        32 KB      0.00%
+          RAM_D3:         512 B        16 KB      3.12%
+         ITCMRAM:          0 GB        64 KB      0.00%
+           FLASH:      361160 B       768 KB     45.92%
+   text	   data	    bss	    dec	    hex	filename
+ 361032	    120	 147464	 508616	  7c2c8	CtrBoard-H7_ALL.elf
+CtrBoard-H7_ALL.elf built for product: sentry
+Done.

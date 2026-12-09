@@ -1,0 +1,6 @@
+CAD inertias 0.171132 0.0198439 0.0150899 gravity 0.978611 0.0491036
+OpenGL renderer: llvmpipe (LLVM 20.1.2, 256 bits)
+Panels collapsed FPS=34.2679 expanded FPS=28.5668
+Desktop frames=480 average_fps=32.6136
+Simulation/wall throughput: 0.0260092x
+Native window input, release braking, pause suppression, panel rendering and clean exit passed

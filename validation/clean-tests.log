@@ -1,0 +1,54 @@
+Internal ctest changing into directory: /home/wanqiq/Mujoco/build-clean
+Test project /home/wanqiq/Mujoco/build-clean
+      Start  1: native_model
+ 1/24 Test  #1: native_model .....................   Passed    0.07 sec
+      Start  2: firmware_task_scheduler
+ 2/24 Test  #2: firmware_task_scheduler ..........   Passed    0.00 sec
+      Start  3: real_gimbal_closed_loop
+ 3/24 Test  #3: real_gimbal_closed_loop ..........   Passed    0.00 sec
+      Start  4: cad_gimbal_patrol
+ 4/24 Test  #4: cad_gimbal_patrol ................   Passed    0.67 sec
+      Start  5: chassis_translation
+ 5/24 Test  #5: chassis_translation ..............   Passed    1.99 sec
+      Start  6: chassis_fixed
+ 6/24 Test  #6: chassis_fixed ....................   Passed    2.16 sec
+      Start  7: chassis_variable
+ 7/24 Test  #7: chassis_variable .................   Passed    2.00 sec
+      Start  8: session_reset
+ 8/24 Test  #8: session_reset ....................   Passed    0.91 sec
+      Start  9: cli_headless
+ 9/24 Test  #9: cli_headless .....................   Passed    0.09 sec
+      Start 10: cli_kinematic
+10/24 Test #10: cli_kinematic ....................   Passed    0.09 sec
+      Start 11: cli_invalid_period
+11/24 Test #11: cli_invalid_period ...............   Passed    0.00 sec
+      Start 12: cli_offscreen
+12/24 Test #12: cli_offscreen ....................   Passed    0.39 sec
+      Start 13: contract_limits
+13/24 Test #13: contract_limits ..................   Passed    0.12 sec
+      Start 14: contract_axes
+14/24 Test #14: contract_axes ....................   Passed    0.86 sec
+      Start 15: contract_rotor
+15/24 Test #15: contract_rotor ...................   Passed    1.07 sec
+      Start 16: contract_slope_toggle
+16/24 Test #16: contract_slope_toggle ............   Passed    0.10 sec
+      Start 17: analytic_contact_reference
+17/24 Test #17: analytic_contact_reference .......   Passed    0.00 sec
+      Start 18: reset_with_power_limit
+18/24 Test #18: reset_with_power_limit ...........   Passed    0.91 sec
+      Start 19: full_mesh_model
+19/24 Test #19: full_mesh_model ..................   Passed    1.60 sec
+      Start 20: profile_step
+20/24 Test #20: profile_step .....................   Passed    0.11 sec
+      Start 21: profile_square
+21/24 Test #21: profile_square ...................   Passed    0.11 sec
+      Start 22: profile_circle
+22/24 Test #22: profile_circle ...................   Passed    0.11 sec
+      Start 23: profile_sine
+23/24 Test #23: profile_sine .....................   Passed    0.11 sec
+      Start 24: contact_half_step
+24/24 Test #24: contact_half_step ................   Passed    4.02 sec
+
+100% tests passed, 0 tests failed out of 24
+
+Total Test time (real) =  17.50 sec
