@@ -1,0 +1,8 @@
+/build*/
+/dist/
+/.cache/
+/.inspect/
+__pycache__/
+*.pyc
+/renders/
+/validation/generated/
