@@ -99,6 +99,15 @@ struct Session::Impl {
     char error[2048]{};
     model.reset(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)));
     if (!model) throw std::runtime_error(error);
+    int terrain_id = mj_name2id(model.get(), mjOBJ_NUMERIC, "sentry_terrain");
+    const double terrain[] = {cfg.ramp_start,    cfg.ramp_y,      cfg.ramp_width,
+                              cfg.gentle_length, cfg.main_length, cfg.platform_length,
+                              cfg.gentle_deg,    cfg.main_deg};
+    if (terrain_id < 0 || model->numeric_size[terrain_id] != 8)
+      throw std::runtime_error("Model lacks terrain provenance; regenerate with --rebuild-xml");
+    for (int i = 0; i < 8; ++i)
+      if (std::abs(model->numeric_data[model->numeric_adr[terrain_id] + i] - terrain[i]) > 1e-9)
+        throw std::runtime_error("XML terrain differs from simulation config; use --rebuild-xml");
     model->opt.timestep = cfg.contact_step;
     data.reset(mj_makeData(model.get()));
     mj_resetDataKeyframe(model.get(), data.get(), 0);
@@ -319,12 +328,11 @@ struct Session::Impl {
     }
   }
   void step() {
-    auto slew = [&](double current, double target) {
-      double rate = std::abs(target) > std::abs(current) ? config.move_accel : config.move_decel;
-      return current + std::clamp(target - current, -rate * .001, rate * .001);
-    };
-    command_vx = slew(command_vx, requested_vx);
-    command_vy = slew(command_vy, requested_vy);
+    auto shaped = Pldx::ChassisControl::ShapeTranslation(
+        {command_vx, command_vy}, {requested_vx, requested_vy}, config.move_accel,
+        config.move_decel, .001);
+    command_vx = shaped[0];
+    command_vy = shaped[1];
     runtime.set_time((clock_ticks + 3) * 1000);
     publish();
     feed();
@@ -440,6 +448,9 @@ void Session::slope_compensation(bool enabled) {
 }
 void Session::place_on_slope(double degrees) {
   auto& p = *impl_;
+  if (std::abs(degrees - p.config.main_deg) > 1e-9)
+    throw std::invalid_argument(
+        "Slope placement angle differs from model terrain; rebuild with matching config");
   const double angle = degrees * M_PI / 180;
   p.contact_param[14] = std::tan(angle);
   p.data->qpos[0] = p.config.ramp_start + p.config.gentle_length + p.config.main_length / 2;
@@ -493,16 +504,12 @@ Sample Session::sample() const {
   const double up_x = rotation[6], up_y = rotation[7];
   s.gravity_forward = -s.mass * 9.81 * up_x;
   s.gravity_left = -s.mass * 9.81 * up_y;
-  double u = std::clamp(std::hypot(up_x, up_y) / std::sin(M_PI / 50), 0., 1.);
-  s.slope_gain = s.slope_enabled ? u * u * (3 - 2 * u) : 0;
+  s.slope_gain = diagnostics.slope_gain;
   s.comp_forward = diagnostics.slope_force[0];
   s.comp_left = diagnostics.slope_force[1];
   for (int i = 0; i < 4; ++i) {
     int cad = (i + 1) % 4;
-    constexpr double signs_x[4] = {-1, -1, 1, 1}, signs_y[4] = {1, -1, -1, 1};
-    s.compensation[cad] =
-        -(signs_y[i] * s.comp_left + signs_x[i] * s.comp_forward) * s.radius / (2 * std::sqrt(2.));
-
+    s.compensation[cad] = -diagnostics.slope_torque[i];
     s.wheel_speed_saturated |= std::abs(p.data->qvel[p.dofs[cad]]) >= p.policy.speed_limit_rad_s;
   }
   s.force_saturated = diagnostics.force_saturated;

@@ -9,6 +9,10 @@ int main(int argc, char** argv) try {
   if (argc != 3) throw std::runtime_error("assets/output required");
   const std::filesystem::path assets = argv[1], output = argv[2];
   sentry::build_model(assets, assets / "cad", output);
+  sentry::Terrain slope;
+  slope.main_deg = 13;
+  sentry::build_model(assets, assets / "cad", output.parent_path() / "slope-test.xml", false,
+                      slope);
   sentry::Session sim(output);
   double low = 0, high = 0, error = 0;
   for (int i = 0; i < 3000; ++i) {

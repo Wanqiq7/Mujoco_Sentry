@@ -10,6 +10,7 @@ int main(int argc, char** argv) try {
   sentry::Config cfg;
   cfg.spin = scenario == "translation" ? 0 : -6;
   cfg.variable_rotor = scenario == "variable";
+  if (scenario != "translation") cfg.main_deg = 13;
   sentry::Session sim(argv[1], cfg);
   if (scenario != "translation")
     sim.place_on_slope(13);

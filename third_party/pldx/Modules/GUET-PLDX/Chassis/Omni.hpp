@@ -24,6 +24,20 @@
 #include "transform.hpp"
 
 namespace Pldx::ChassisControl {
+// Shape the world-frame translation request with a vector acceleration bound.
+// Kept with the shared motion code so host adapters do not grow a second policy.
+inline std::array<double, 2> ShapeTranslation(std::array<double, 2> current,
+    std::array<double, 2> target, double acceleration, double deceleration, double dt) {
+  const double dx=target[0]-current[0], dy=target[1]-current[1];
+  const double distance=std::hypot(dx,dy);
+  if(distance<=1e-12)return target;
+  const bool accelerating=target[0]*current[0]+target[1]*current[1]>=0 &&
+      std::hypot(target[0],target[1])>=std::hypot(current[0],current[1]);
+  const double step=(accelerating?acceleration:deceleration)*dt;
+  const double scale=std::min(1.,step/distance);
+  return {current[0]+dx*scale,current[1]+dy*scale};
+}
+
 enum class Mode : uint8_t {
   RELAX = 0U,
   INDEPENDENT = 1U,
@@ -666,6 +680,8 @@ class Omni {
     ChassisVelocity setpoint{};
     std::array<float,4> force{},omega{},torque{};
     std::array<float,2> slope_force{};
+    std::array<float,4> slope_torque{};
+    float slope_gain = 0;
     bool rotor_transition = false;
     float rotor_progress = 0;
     bool power_limited = false;
@@ -675,7 +691,18 @@ class Omni {
     LibXR::Mutex::LockGuard lock(mutex_);
     Diagnostics result;result.setpoint=motion_.setpoint;
     for(int i=0;i<4;++i){result.force[i]=output_.force_setpoint[i];result.omega[i]=output_.omega_setpoint[i];result.torque[i]=output_.torque_output[i];}
-    result.slope_force=FeedForward();result.rotor_transition=variable_rotor_.IsTransitioning();
+    result.slope_force=FeedForward();
+    const float forward=result.slope_force[0], left=result.slope_force[1];
+    const float fx=-left;
+    const float fy=forward;
+    result.slope_torque={(-SQRT2*fx-SQRT2*fy)*PARAM.wheel_radius/4,
+      (SQRT2*fx-SQRT2*fy)*PARAM.wheel_radius/4,
+      (SQRT2*fx+SQRT2*fy)*PARAM.wheel_radius/4,
+      (-SQRT2*fx+SQRT2*fy)*PARAM.wheel_radius/4};
+    const Eigen::Vector3f up=motion_.quaternion.normalized().conjugate()*Eigen::Vector3f::UnitZ();
+    const float gravity=PARAM.mass_kg*9.81f*up.head<2>().norm();
+    result.slope_gain=gravity>1e-8f?std::hypot(forward,left)/gravity:0;
+    result.rotor_transition=variable_rotor_.IsTransitioning();
     result.rotor_progress=variable_rotor_.TransitionProgress();result.power_limited=power_.limited.is_power_limited;
     result.force_saturated=output_.force_saturated;
     result.yaw_torque_saturated=output_.yaw_torque_saturated;
@@ -1188,9 +1215,9 @@ class Omni {
     float FY = FF.fy_n +
                      pid_velocity_y_.Calculate(motion_.setpoint.vy_mps,
                                                motion_.measured.vy_mps, dt_);
-    float yaw_torque = FF.mz_nm + PARAM.wheel_to_center * (
-                          pid_omega_.Calculate(motion_.setpoint.wz_rad_s,
-                                               motion_.measured.wz_rad_s, dt_));
+    const float omega_output = pid_omega_.Calculate(motion_.setpoint.wz_rad_s,
+                                                   motion_.measured.wz_rad_s, dt_);
+    float yaw_torque = FF.mz_nm + PARAM.wheel_to_center * omega_output;
     output_.force_saturated = output_.yaw_torque_saturated = false;
     if (simulation_policy_.enabled) {
       const float norm = std::hypot(FX, FY);
@@ -1205,8 +1232,11 @@ class Omni {
         output_.yaw_torque_saturated = true;
       }
     }
+    // Preserve the pre-migration REP 103 correction (baseline 8bf9b0a).
     FX -= LEFT_COMP; FY += FORWARD_COMP;
-    const float force_z = yaw_torque / PARAM.wheel_to_center;
+    const float force_z = simulation_policy_.enabled
+        ? yaw_torque / PARAM.wheel_to_center
+        : FF.mz_nm / PARAM.wheel_to_center + omega_output;
 
     /* 按全向轮受力方向分配前馈力 */
     output_.force_setpoint[0] = (-SQRT2 * FX - SQRT2 * FY + force_z) / 4;

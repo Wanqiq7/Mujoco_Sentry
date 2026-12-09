@@ -39,9 +39,11 @@ struct View {
   std::array<mjvFigure, 6> figures{};
   std::deque<Sample> history;
   std::deque<std::array<double, 4>> trace;
+  std::array<double, 3> follow_position{};
+  double follow_heading = 0;
   double title_time = -1;
   double speed = 1, spin = 0, mouse_x = 0, mouse_y = 0, scroll = 0;
-  int camera_index = 0, width = 1440, height = 900, scroll_offset = 0;
+  int camera_index = 0, width = 1440, height = 900, scroll_offset = 0, left_scroll = 0;
   View(Session& s, const Options& o)
       : sim(s),
         options(o),
@@ -61,8 +63,6 @@ struct View {
     mjv_makeScene(sim.model(), &scene, 6000);
     scene.flags[mjRND_SHADOW] = 0;
     scene.flags[mjRND_REFLECTION] = 0;
-    scene.flags[mjRND_SKYBOX] = 0;
-    scene.flags[mjRND_HAZE] = 0;
     mjr_makeContext(sim.model(), &context, mjFONTSCALE_100);
     const char* titles[] = {"World Yaw Rates (deg/s)", "Small Yaw Rel & World Pitch (deg)",
                             "Chassis Spin (deg/s)",    "Move Velocity (m/s)",
@@ -106,7 +106,12 @@ struct View {
     camera.distance = 2.6;
     camera.azimuth = 135;
     camera.elevation = -22;
-    camera.lookat[2] = .45;
+    auto state = sim.sample();
+    follow_position = {state.x, state.y, sim.data()->qpos[2]};
+    follow_heading = state.big_yaw;
+    camera.lookat[0] = options.follow_camera ? state.x : 0;
+    camera.lookat[1] = options.follow_camera ? state.y : 0;
+    camera.lookat[2] = .45 + (options.follow_camera ? sim.data()->qpos[2] : 0);
     if (mode == "top") {
       camera.elevation = -89;
       camera.distance = 3.4;
@@ -329,10 +334,14 @@ struct View {
       title_time = s.time;
     }
     if (options.follow_camera) {
-      camera.lookat[0] = s.x;
-      camera.lookat[1] = s.y;
+      const std::array<double, 3> position{s.x, s.y, sim.data()->qpos[2]};
+      for (int axis = 0; axis < 3; ++axis)
+        camera.lookat[axis] += position[axis] - follow_position[axis];
+      follow_position = position;
     }
-    if (camera_index == 3) camera.azimuth = s.big_yaw * 180 / M_PI;
+    if (camera_index == 3)
+      camera.azimuth += std::remainder(s.big_yaw - follow_heading, 2 * M_PI) * 180 / M_PI;
+    follow_heading = s.big_yaw;
     mjv_updateScene(sim.model(), sim.data(), &visual, nullptr, &camera, mjCAT_ALL, &scene);
     overlays();
     mjr_rectangle(full, .07f, .08f, .1f, 1);
@@ -368,23 +377,17 @@ struct View {
              << "\nSaturation F/M/w: " << s.force_saturated << "/" << s.yaw_torque_saturated << "/"
              << s.wheel_speed_saturated << "\nMass: " << s.mass << " kg\nWheel radius: " << s.radius
              << " m";
-      // MuJoCo limits each overlay string; paginate by lines to keep all status fields.
       std::istringstream rows(values.str());
-      std::string line, chunk;
-      int first = 0, count = 0;
-      auto flush = [&]() {
-        mjrRect body{8, 0, lw - 16, std::max(1, height - 50 - first * context.charHeight)};
-        mjr_overlay(mjFONT_NORMAL, mjGRID_TOPLEFT, body, chunk.c_str(), "", &context);
-        first += count;
-        count = 0;
-        chunk.clear();
-      };
+      std::string line;
+      int top = height - 50 + left_scroll;
+      const int line_height = context.charHeight + 5;
       while (std::getline(rows, line)) {
-        if (count == 12) flush();
-        chunk += line + '\n';
-        ++count;
+        if (top > line_height && top < height - 35) {
+          mjrRect row{8, top - line_height, lw - 16, line_height};
+          mjr_overlay(mjFONT_NORMAL, mjGRID_TOPLEFT, row, line.c_str(), "", &context);
+        }
+        top -= line_height;
       }
-      if (count) flush();
     }
     if (right) {
       int y = height - 45 + scroll_offset;
@@ -562,6 +565,8 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
       glfwGetCursorPos(w, &x, &y);
       if (v.right && x > v.width - v.right_width())
         v.scroll_offset = std::clamp(v.scroll_offset - int(dy * 45), 0, 1100);
+      else if (v.left && x < v.left_width())
+        v.left_scroll = std::clamp(v.left_scroll - int(dy * 45), 0, 600);
       else
         mjv_moveCamera(v.sim.model(), mjMOUSE_ZOOM, 0, -.05 * dy, &v.camera);
     });
@@ -621,12 +626,12 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
         if (wall >= o.duration) break;
       }
       v.input();
-      if (o.move_profile != "none") {
-        auto move = move_profile(o, sim.sample().time);
-        sim.command(move[0], move[1]);
-      }
       if (!v.paused) accumulated += std::min(dt, .1) * v.speed;
       for (int i = 0; accumulated >= .001 && i < 1000; ++i) {
+        if (o.move_profile != "none") {
+          auto move = move_profile(o, sim.sample().time);
+          sim.command(move[0], move[1]);
+        }
         sim.step();
         recorder.append(sim.sample());
         if (std::llround(sim.sample().time * 1000) % 20 == 0) v.sample();

@@ -146,6 +146,19 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
       target->SetAttribute("axis", attr(axis, "xyz").c_str());
   }
   scene.RootElement()->FirstChildElement("option")->SetAttribute("timestep", "0.0001");
+  auto* custom = scene.RootElement()->FirstChildElement("custom");
+  if (!custom) {
+    custom = scene.NewElement("custom");
+    scene.RootElement()->InsertEndChild(custom);
+  }
+  auto* numeric = scene.NewElement("numeric");
+  numeric->SetAttribute("name", "sentry_terrain");
+  std::ostringstream metadata;
+  metadata << std::setprecision(17) << terrain.start << ' ' << terrain.y << ' ' << terrain.width
+           << ' ' << terrain.gentle_length << ' ' << terrain.main_length << ' '
+           << terrain.platform_length << ' ' << terrain.gentle_deg << ' ' << terrain.main_deg;
+  numeric->SetAttribute("data", metadata.str().c_str());
+  custom->InsertEndChild(numeric);
   double start = terrain.start, height = 0;
   const std::array<const char*, 3> sections = {"gentle", "main", "platform"};
   const std::array<double, 3> lengths = {terrain.gentle_length, terrain.main_length,

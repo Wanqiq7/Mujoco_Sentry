@@ -18,6 +18,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <vector>
 Window find(Display* d, Window root, pid_t process) {
   char* name = nullptr;
@@ -113,6 +114,28 @@ int main(int argc, char** argv) try {
   wait(1800);
   key(XK_w, false);
   wait(1300);
+  for (auto [symbol, axis, sign] : std::array<std::tuple<KeySym, int, double>, 3>{
+           {{XK_s, 1, -1}, {XK_a, 2, 1}, {XK_d, 2, -1}}}) {
+    key(symbol, true);
+    wait(200);
+    auto value = request();
+    if (value[axis] * sign < 1.4) throw std::runtime_error("World direction key mapping failed");
+    key(symbol, false);
+    wait(180);
+  }
+  key(XK_w, true);
+  key(XK_a, true);
+  wait(200);
+  auto diagonal = request();
+  if (std::abs(std::hypot(diagonal[1], diagonal[2]) - 1.5) > .001)
+    throw std::runtime_error("Diagonal request is not normalized");
+  key(XK_s, true);
+  wait(200);
+  if (std::abs(request()[1]) > .001) throw std::runtime_error("Opposite directions do not cancel");
+  key(XK_w, false);
+  key(XK_a, false);
+  key(XK_s, false);
+  wait(300);
   tap(XK_h);
   tap(XK_g);
   wait(3000);

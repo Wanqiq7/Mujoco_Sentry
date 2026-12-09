@@ -9,10 +9,24 @@ int main(int argc, char** argv) try {
   std::string scenario = argv[2];
   sentry::Config cfg;
   cfg.pitch_amp = .8;
+  if (scenario == "slope_toggle") cfg.main_deg = 13;
   cfg.kinematic = scenario == "limits";
   cfg.variable_rotor = scenario == "rotor";
   sentry::Session sim(argv[1], cfg);
-  if (scenario == "limits") {
+  if (scenario == "slew") {
+    sim.command(1, 1);
+    sim.step();
+    auto s = sim.sample();
+    if (std::abs(std::hypot(s.cmd_vx, s.cmd_vy) - .006) > 1e-9)
+      throw std::runtime_error("Diagonal command acceleration exceeds vector limit");
+    for (int i = 0; i < 100; ++i) sim.step();
+    auto before = sim.sample();
+    sim.command(-1, -1);
+    sim.step();
+    s = sim.sample();
+    if (std::abs(std::hypot(s.cmd_vx - before.cmd_vx, s.cmd_vy - before.cmd_vy) - .008) > 1e-9)
+      throw std::runtime_error("Reversal must use deceleration limit");
+  } else if (scenario == "limits") {
     sim.pitch_limit(true);
     for (int i = 0; i < 3000; ++i) {
       sim.step();
