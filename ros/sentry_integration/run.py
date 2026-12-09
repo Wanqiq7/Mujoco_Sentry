@@ -278,16 +278,20 @@ def main():
             raise RuntimeError(
                 f"Navigation workspace is not a Git checkout: {workspace}"
             )
-        if args.output == workspace or workspace in args.output.parents:
-            raise RuntimeError(
-                "--output must be outside the read-only navigation workspace"
-            )
+        dependency_roots = [workspace]
+        if args.navigation_prefix:
+            dependency_roots.append(args.navigation_prefix)
+        for dependency in dependency_roots:
+            if args.output == dependency or dependency in args.output.parents:
+                raise RuntimeError(
+                    "--output must be outside the read-only navigation workspace and install prefix"
+                )
         args.output.mkdir(parents=True, exist_ok=True)
         os.environ.update(PYTHONDONTWRITEBYTECODE="1")
         configure_environment(args.navigation_prefix)
         check_dependencies(args.navigation_prefix)
         validate_outputs(simulation_args, args.output)
-        before = snapshot(workspace)
+        before = snapshot(workspace, dependency_roots)
         save(args.output / "navigation-before.json", before)
         control = {"stop": None, "child": None}
 
@@ -331,7 +335,7 @@ def main():
         finally:
             for sig, handler in old.items():
                 signal.signal(sig, handler)
-            after = snapshot(workspace)
+            after = snapshot(workspace, dependency_roots)
             save(args.output / "navigation-after.json", after)
             audit = compare(before, after)
             save(args.output / "audit-result.json", audit)

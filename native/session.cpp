@@ -286,8 +286,9 @@ struct Session::Impl {
   }
   ~Impl() { runtime.stop(); }
   void feed() {
-    const bool variable_rotor = config.variable_rotor &&
-                                (!external_command || motion == Motion::Rotor);
+    const bool rotor_requested =
+        !external_command || (motion == Motion::Rotor && ticks - command_tick < 250);
+    const bool variable_rotor = config.variable_rotor && rotor_requested;
     if (policy.variable_rotor != variable_rotor) {
       policy.variable_rotor = variable_rotor;
       chassis_controller->SetSimulationPolicy(policy);
@@ -298,9 +299,8 @@ struct Session::Impl {
     rc.remote.mode = rc.remote.gimbal_mode = CMD::Mode::CMD_AUTO_CTRL;
     rc.remote.motion = CMD::ChassisMotion::ROTOR;
     ai.gimbal_online = ai.chassis_online = true;
-    ai.chassis_motion = !external_command || motion == Motion::Rotor
-                            ? CMD::ChassisMotion::NAVIGATION_ROTOR
-                            : CMD::ChassisMotion::NAVIGATION;
+    ai.chassis_motion =
+        rotor_requested ? CMD::ChassisMotion::NAVIGATION_ROTOR : CMD::ChassisMotion::NAVIGATION;
     auto angles = euler(data->qpos + 3);
     const double yaw = angles.Yaw(), c = std::cos(yaw), s = std::sin(yaw);
     const double body_x = c * command_vx + s * command_vy,

@@ -41,8 +41,9 @@ required. `bin/sentry-sim` is the existing standalone entry; a ROS-free build us
 `--navigation-workspace` can explicitly select the Git checkout to audit when
 an installation lives outside its checkout. `--preflight` performs dependency
 and read-only workspace checks without starting physics. The output directory
-must be outside the navigation checkout. Use a fresh output directory per run.
-A complete file/content, nested Git and staging snapshot is compared on exit.
+must be outside both the navigation checkout and the selected installation.
+Use a fresh output directory per run. A complete file/content, nested Git and
+staging snapshot is compared on exit, including an installation outside its checkout.
 
 Phases are `bridge` (physics, sensors, joint adapter), `lio` (adds real
 Point-LIO), `navigation` (adds navigation without automatic folding), and `full`
@@ -100,6 +101,9 @@ For simple worlds the launcher defines the initial `map -> camera_init` relation
 For RMUC, the launcher owns identity `map -> pcd_map`, and GICP owns
 `pcd_map -> camera_init`. The gimbal adapter owns `base_link -> gimbal_front`.
 `/sim/ground_truth/odom` is an independent `sim_world` measurement for evaluation.
+The RMUC profile requires GICP's independent registration windows to pass both
+quality and stability checks before it publishes localization TF. Its known
+spawn is an initial guess; timeout fallback cannot release this profile.
 
 The shared firmware Gimbal implementation receives optional calibrated joint
 references and keeps its existing limits, solver and motor submission path.
@@ -139,7 +143,10 @@ timeout stops translation. Other profiles keep the adapter's existing default.
 GICP and MPC CSV, ROS logs, and workspace audit snapshots stay within the output.
 CSV distinguishes requested, shaped-command and measured translation velocities.
 The public acceptance runner adds `trajectories.json`, action checks and aligned
-localization error summaries:
+localization error summaries. Its packaged `sentry-tf-audit` helper records actual
+DDS publisher identities for each TF edge and `/clock`, separately for every
+reset epoch. It rejects duplicate broadcasters even when they use identical
+parent and child names. Failed launcher runs retain their trajectories and exit code:
 
 ```sh
 source /opt/ros/jazzy/setup.bash

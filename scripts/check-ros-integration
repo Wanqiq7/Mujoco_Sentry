@@ -10,6 +10,8 @@ import signal
 import subprocess
 import tempfile
 import time
+import csv
+import yaml
 
 import rclpy
 from geometry_msgs.msg import Twist
@@ -79,10 +81,12 @@ def main():
     node.create_subscription(Odometry, "/sim/ground_truth/odom", poses.append, 100)
     transforms = {}
 
+    epoch = 0
+
     def transform(message):
         for item in message.transforms:
             transforms.setdefault(
-                (item.header.frame_id, item.child_frame_id), set()
+                (epoch, item.header.frame_id, item.child_frame_id), set()
             ).add(item.header.frame_id)
 
     node.create_subscription(TFMessage, "/tf", transform, 100)
@@ -153,11 +157,25 @@ def main():
         100,
     )
     process = None
+    audit_process = None
     try:
         for run in range(2 if args.scenario == "bridge" else 1):
             clocks.clear()
             poses.clear()
+            transforms.clear()
+            epoch = 0
             out = tempfile.mkdtemp(prefix=f"ros-{args.scenario}-", dir=output_parent)
+            authority_file = Path(out) / "tf-authorities.yaml"
+            audit_binary = args.binary.with_name("sentry-tf-audit")
+            assert (
+                audit_binary.is_file()
+            ), f"Missing ROS audit executable: {audit_binary}"
+            audit_process = subprocess.Popen([str(audit_binary), str(authority_file)])
+            deadline = time.monotonic() + 10
+            while not authority_file.is_file() and time.monotonic() < deadline:
+                assert audit_process.poll() is None, "TF audit process exited"
+                time.sleep(0.05)
+            assert authority_file.is_file(), "TF audit process did not start"
             command = [
                 str(launcher),
                 "--navigation-prefix",
@@ -226,9 +244,9 @@ def main():
                 if args.scenario == "lifecycle":
                     command += ["--duration", "75"]
             if args.scenario in ("axes", "frames"):
-                command += ["--duration", "24", "--spawn-yaw", ".4", "--variable-rotor"]
+                command += ["--duration", "28", "--spawn-yaw", ".4", "--variable-rotor"]
                 if args.scenario == "frames":
-                    command += ["--phase", "navigation", "--duration", "29"]
+                    command += ["--phase", "navigation", "--duration", "33"]
             if args.scenario in ("missing_joints", "missing_lio"):
                 hidden = (
                     "/sim/gimbal/joint_states"
@@ -287,6 +305,7 @@ def main():
                             and clocks[-1] < clocks[-2]
                         ):
                             reset_seen = True
+                            epoch += 1
                             goal_request = goal_result = None
                     if args.scenario == "motion" and clocks and 0.3 < clocks[-1] < 1.8:
                         move = Twist()
@@ -315,9 +334,10 @@ def main():
                                 move.angular.z = float(w)
                         if t > (24 if args.scenario == "frames" else 19):
                             mode_pub.publish(String(data="rotor"))
-                        (
-                            world_pub if args.scenario == "frames" else command_pub
-                        ).publish(move)
+                        if t < (27 if args.scenario == "frames" else 22):
+                            (
+                                world_pub if args.scenario == "frames" else command_pub
+                            ).publish(move)
                     if args.scenario == "dynamic" and clocks and 6.0 < clocks[-1] < 9.0:
                         move = Twist()
                         move.linear.x = 0.3
@@ -393,7 +413,8 @@ def main():
                 if process.poll() is None:
                     process.send_signal(signal.SIGINT)
                     process.wait(timeout=10)
-                assert process.returncode == 0, (Path(out) / "test.log").read_text()
+                audit_process.send_signal(signal.SIGINT)
+                audit_process.wait(timeout=10)
 
             def trajectory(messages):
                 return [
@@ -438,10 +459,46 @@ def main():
                         "last_simulation_time": clocks[-1] if clocks else None,
                         "final_truth": trajectory(poses[-1:]),
                         "reset_seen": reset_seen,
+                        "returncode": process.returncode,
                     },
                     indent=2,
                 )
             )
+            assert process.returncode == 0, (Path(out) / "test.log").read_text()
+            authorities = yaml.safe_load(authority_file.read_text())["epochs"]
+            assert len(authorities) == epoch + 1, "TF audit missed a simulation epoch"
+            for authority in authorities:
+                assert (
+                    len(authority["clock_publisher_gids"]) == 1
+                ), "duplicate clock publishers"
+                for edge in authority["edges"]:
+                    assert len(edge["publisher_gids"]) == 1, (
+                        "duplicate TF broadcasters",
+                        edge,
+                    )
+            if args.scenario.startswith("rmuc_"):
+                gicp_evidence = []
+                for epoch_output in [Path(out), *sorted(Path(out).glob("epoch-*"))]:
+                    with (epoch_output / "gicp-results.csv").open() as stream:
+                        rows = list(csv.DictReader(stream))
+                    accepted = [
+                        row
+                        for row in rows
+                        if row["localized"] == "1"
+                        and row["quality_accepted"] == "1"
+                        and row["stability_accepted"] == "1"
+                    ]
+                    assert accepted, "GICP never confirmed a stable registration"
+                    gicp_evidence.append(
+                        {"epoch": epoch_output.name, "confirmed": accepted[0]}
+                    )
+                assert (
+                    "fallback to default pose"
+                    not in (Path(out) / "test.log").read_text()
+                ), "GICP fallback used"
+                (Path(out) / "gicp-acceptance.json").write_text(
+                    json.dumps(gicp_evidence, indent=2)
+                )
             assert len(clocks) > 50 and len(poses) > 50, (len(clocks), len(poses))
             if not lifecycle:
                 assert all(
@@ -462,8 +519,8 @@ def main():
                     "rmuc_tunnel": 180.001,
                     "lifecycle": 75.001,
                     "rmuc_lifecycle": 180.001,
-                    "axes": 24.001,
-                    "frames": 29.001,
+                    "axes": 28.001,
+                    "frames": 33.001,
                     "missing_joints": 12.001,
                     "missing_lio": 12.001,
                 }[args.scenario]
@@ -635,6 +692,9 @@ def main():
                     )
                     > 1.0
                 ), "rotor policy was not selected"
+                assert (
+                    abs(poses[-1].twist.twist.angular.z) < 0.1
+                ), "rotor command timeout must brake"
             if args.scenario == "frames":
                 samples = [p for p in poses if 25 < p.header.stamp.sec < 27]
                 assert samples and len(estimates) > 100
@@ -654,8 +714,6 @@ def main():
                     across,
                 )
             if estimates:
-                import yaml
-
                 contract = yaml.safe_load(
                     (Path(out) / "sensor-contract.yaml").read_text()
                 )
@@ -689,12 +747,15 @@ def main():
                         json.dumps(metrics, indent=2)
                     )
                     print("Aligned localization:", metrics, flush=True)
-                assert transforms.get(
-                    ("camera_init", "base_link")
-                ), "missing physical chassis TF"
-                assert {
-                    parent for parent, child in transforms if child == "base_link"
-                } == {"camera_init"}, "conflicting physical chassis parents"
+                for run_epoch in range(epoch + 1):
+                    assert transforms.get(
+                        (run_epoch, "camera_init", "base_link")
+                    ), "missing physical chassis TF"
+                    assert {
+                        parent
+                        for e, parent, child in transforms
+                        if e == run_epoch and child == "base_link"
+                    } == {"camera_init"}, "conflicting physical chassis parents"
             audit = json.loads((Path(out) / "audit-result.json").read_text())
             assert audit["unchanged"], audit
             deadline = time.monotonic() + 2
@@ -706,13 +767,15 @@ def main():
                 "/clock"
             ), "clock publisher leaked"
             (Path(out) / "validated.json").write_text(
-                json.dumps({"scenario": args.scenario, "passed": True}, indent=2)
-                + "\n"
+                json.dumps({"scenario": args.scenario, "passed": True}, indent=2) + "\n"
             )
             print(
                 f"{args.scenario} run {run + 1}: {len(clocks)} clock samples, audit unchanged"
             )
     finally:
+        if audit_process is not None and audit_process.poll() is None:
+            audit_process.send_signal(signal.SIGINT)
+            audit_process.wait(timeout=10)
         if process is not None and process.poll() is None:
             process.send_signal(signal.SIGINT)
             try:

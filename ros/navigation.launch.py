@@ -75,6 +75,7 @@ def build(output, phase, world):
             target_pcd_file=str(resource / "map.pcd"),
             initial_pose=pose,
             default_pose_on_timeout=list(pose),
+            require_convergence_before_tf=True,
             enable_continuous_relocalization=True,
             timeout_seconds=30.0,
         )
@@ -171,28 +172,30 @@ def build(output, phase, world):
                     navigation,
                 ]
             )
-            tunnels = (
-                yaml.safe_load((resource / "world.yaml").read_text())[
-                    "autonomous_tunnel"
-                ]
+            world_config = (
+                yaml.safe_load((resource / "world.yaml").read_text())
                 if world == "rmuc-2026"
                 else {
-                    "simple": {
-                        "west_entry": 0.1,
-                        "west_clear": 0.5,
-                        "roof_west": 1.0,
-                        "roof_east": 2.0,
-                        "east_clear": 2.5,
-                        "east_entry": 2.9,
-                        "south": -2.4,
-                        "north": -1.5,
-                    }
+                    "tunnel_passage_speed": 0.25,
+                    "autonomous_tunnel": {
+                        "simple": {
+                            "west_entry": 0.1,
+                            "west_clear": 0.5,
+                            "roof_west": 1.0,
+                            "roof_east": 2.0,
+                            "east_clear": 2.5,
+                            "east_entry": 2.9,
+                            "south": -2.4,
+                            "north": -1.5,
+                        }
+                    },
                 }
             )
+            tunnels = world_config["autonomous_tunnel"]
             tunnel_parameters = {
                 "use_sim_time": True,
                 "tunnel_names": list(tunnels),
-                "tunnel_passage_speed": 0.25,
+                "tunnel_passage_speed": world_config["tunnel_passage_speed"],
             }
             for name, tunnel in tunnels.items():
                 along_y = tunnel.get("axis") == "y"
