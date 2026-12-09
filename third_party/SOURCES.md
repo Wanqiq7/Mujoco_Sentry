@@ -17,3 +17,7 @@
 Other dependencies are the host TinyXML2, yaml-cpp, libpng, EGL/OpenGL and X11
 libraries. CMake's install step copies their resolved runtime dependency tree
 and ffmpeg. Host libc and graphics drivers remain platform-provided.
+
+- MuJoCo-LiDAR MID360 pattern and native CPU adaptation: upstream revision
+  `e6b879df4b96daaed30ef10fe02650d29048fa9b`, MIT. See `assets/lidar/SOURCE`
+  and `assets/lidar/LICENSE`; these ship with the native runtime.

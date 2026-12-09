@@ -1,9 +1,11 @@
 #include "app.hpp"
+#include "model.hpp"
 
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -15,6 +17,10 @@ namespace sentry {
 namespace {
 using Fields = std::map<std::string, double Config::*>;
 const Fields fields = {{"big-yaw-c", &Config::big_c},
+                       {"spawn-x", &Config::spawn_x},
+                       {"spawn-y", &Config::spawn_y},
+                       {"spawn-z", &Config::spawn_z},
+                       {"spawn-yaw", &Config::spawn_yaw},
                        {"big-yaw-k", &Config::big_k},
                        {"big-yaw-epsilon", &Config::big_epsilon},
                        {"big-yaw-boundary", &Config::big_boundary},
@@ -86,6 +92,8 @@ void load(Config& cfg, const std::filesystem::path& path) {
   auto doc = YAML::LoadFile(path.string());
   for (auto& [name, member] : fields)
     if (doc[name]) cfg.*member = doc[name].as<double>();
+  if (doc["lidar-backend"]) cfg.lidar_backend = doc["lidar-backend"].as<std::string>();
+  if (doc["lidar-enabled"]) cfg.lidar_enabled = doc["lidar-enabled"].as<bool>();
   if (doc["coupling-ff"]) cfg.coupling_ff = doc["coupling-ff"].as<bool>();
   if (doc["power-clipping"]) cfg.power_clipping = doc["power-clipping"].as<bool>();
   if (doc["pitch-limit"]) cfg.pitch_limit = doc["pitch-limit"].as<bool>();
@@ -107,12 +115,21 @@ Options options(int argc, char** argv) {
     if (std::string(argv[i]) == "--config" || std::string(argv[i]) == "--sentry-yaml")
       o.config_file = argv[i + 1];
   load(o.config, o.config_file);
+  o.config.lidar_pattern = o.assets / "lidar/mid360.npy";
+  o.config.lidar_worker = o.assets / "lidar/warp_worker.py";
+  const char* home = std::getenv("HOME");
+  if (home) o.config.lidar_python = std::filesystem::path(home) / ".local/opt/mujoco-lidar-venv/bin/python";
+  if (const char* python = std::getenv("SENTRY_LIDAR_PYTHON")) o.config.lidar_python = python;
+  if (const char* backend = std::getenv("SENTRY_LIDAR_BACKEND")) o.config.lidar_backend = backend;
   for (int i = 1; i < argc; ++i) {
     std::string key = argv[i];
     if (key == "--help" || key == "-h") {
       std::cout
           << "sentry-sim [--headless] [--duration SEC] [--csv FILE]\n"
+             "  --lidar-backend warp|cpu --lidar-python PATH\n"
+             "  --no-lidar --lidar-ply FILE (latest MID360 scan, world frame)\n"
              "  --model-dir DIR --xml FILE --rebuild-xml --full-mesh --generate-only\n"
+             "  --scene simple|FILE (static collision and lidar world)\n"
              "  --config YAML (--sentry-yaml alias for native simulation config)\n"
              "  --mode dynamics|kinematic --chassis-spin RAD/S --variable-rotor --rotor-seed N\n"
              "  --move-profile none|step|square|circle|sine --move-duration SEC\n"
@@ -132,7 +149,17 @@ Options options(int argc, char** argv) {
       o.config.*fields.at(key) = std::stod(value());
       continue;
     }
-    if (key == "benchmark")
+    if (key == "lidar-backend")
+      o.config.lidar_backend = value();
+    else if (key == "lidar-python")
+      o.config.lidar_python = value();
+    else if (key == "no-lidar")
+      o.config.lidar_enabled = false;
+    else if (key == "lidar")
+      o.config.lidar_enabled = true;
+    else if (key == "lidar-ply")
+      o.lidar_ply = value();
+    else if (key == "benchmark")
       o.benchmark = true;
     else if (key == "headless")
       o.headless = true;
@@ -164,6 +191,8 @@ Options options(int argc, char** argv) {
       o.model_dir = value();
     else if (key == "xml")
       o.xml = value();
+    else if (key == "scene")
+      o.scene = value();
     else if (key == "csv")
       o.csv = value();
     else if (key == "snapshot-dir")
@@ -178,6 +207,8 @@ Options options(int argc, char** argv) {
       o.move_profile = value();
     else if (key == "duration")
       o.duration = std::stod(value());
+    else if (key == "rate")
+      o.rate = std::stod(value());
     else if (key == "move-duration")
       o.move_duration = std::stod(value());
     else if (key == "slope-angle")
@@ -233,9 +264,26 @@ Options options(int argc, char** argv) {
     throw std::runtime_error("Invalid movement profile");
   if (o.mode != "dynamics" && o.mode != "kinematic")
     throw std::runtime_error("Invalid simulation mode");
+  if (o.config.lidar_backend != "cpu" && o.config.lidar_backend != "warp")
+    throw std::runtime_error("lidar-backend must be warp or cpu");
+  if (!o.lidar_ply.empty() && !o.config.lidar_enabled)
+    throw std::runtime_error("--lidar-ply requires lidar-enabled: true");
   o.config.kinematic = o.mode == "kinematic";
   if (o.model_dir.empty()) o.model_dir = o.assets / "cad";
+  if (o.scene == "simple") o.scene = o.assets / "worlds/simple.xml";
+  if (o.scene == "simple-tunnel") o.scene = o.assets / "worlds/simple-tunnel.xml";
+  if (o.scene == "rmuc-2026") o.scene = o.assets / "worlds/rmuc-2026/rmuc_2026.xml";
   return o;
+}
+void prepare_model(Options& o) {
+  if (o.slope_angle) o.config.main_deg = o.slope_angle;
+  Terrain terrain{o.config.ramp_start, o.config.ramp_y, o.config.ramp_width,
+                  o.config.gentle_length, o.config.main_length, o.config.platform_length,
+                  o.config.gentle_deg, o.config.main_deg};
+  if (o.rebuild || !std::filesystem::exists(o.xml))
+    build_model(o.assets, o.model_dir, o.xml, o.full_mesh, terrain, o.scene);
+  else if (!o.scene.empty())
+    throw std::runtime_error("Use --rebuild-xml when selecting a scene with an existing XML");
 }
 void record_provenance(const Options& o) {
   std::ostringstream text;
@@ -244,6 +292,11 @@ void record_provenance(const Options& o) {
   text << "rotor-seed: " << o.config.rotor_seed << "\ncoupling-ff: " << o.config.coupling_ff
        << "\npitch-limit: " << o.config.pitch_limit
        << "\nvariable-rotor: " << o.config.variable_rotor
+       << "\nlidar-enabled: " << o.config.lidar_enabled
+       << "\nlidar-backend: " << o.config.lidar_backend
+       << "\nlidar-segments: " << o.config.lidar_segments
+       << "\nlidar-python: " << o.config.lidar_python.string()
+       << "\nlidar-pattern: " << o.config.lidar_pattern.string()
        << "\npower-clipping: " << o.config.power_clipping
        << "\nslope-compensation: " << o.config.slope_compensation << "\nmode: " << o.mode
        << "\nprofile: " << o.move_profile << "\nduration: " << o.duration
@@ -290,7 +343,8 @@ Recorder::Recorder(const std::filesystem::path& path) {
            "tau_rb_nm,rotor_transition,power_w,force_saturated,yaw_torque_saturated,wheel_speed_"
            "saturated,slope_enabled,tilt_deg,slope_gain,gravity_forward_n,gravity_left_n,comp_"
            "forward_n,comp_left_n,comp_rf_nm,comp_lf_nm,comp_lb_nm,comp_rb_nm,chassis_x_m,chassis_"
-           "y_m,model_mass_kg,model_wheel_radius_m\n";
+           "y_m,model_mass_kg,model_wheel_radius_m,request_vx_world_mps,request_vy_world_mps,"
+           "cmd_wz_rad_s,meas_wz_rad_s\n";
   file_ << std::setprecision(12);
 }
 void Recorder::append(const Sample& s) {
@@ -306,7 +360,8 @@ void Recorder::append(const Sample& s) {
         << s.gravity_forward << ',' << s.gravity_left << ',' << s.comp_forward << ','
         << s.comp_left;
   for (double v : s.compensation) file_ << ',' << v;
-  file_ << ',' << s.x << ',' << s.y << ',' << s.mass << ',' << s.radius << '\n';
+  file_ << ',' << s.x << ',' << s.y << ',' << s.mass << ',' << s.radius << ','
+        << s.request_vx << ',' << s.request_vy << ',' << s.cmd_wz << ',' << s.wz << '\n';
   if (!file_) throw std::runtime_error("CSV write failed");
 }
 }  // namespace sentry

@@ -1,0 +1,65 @@
+autonomous_tunnel:
+  home_left:
+    east_clear: 16.4
+    east_entry: 16.9
+    north: 13.8
+    roof_east: 13.828719
+    roof_west: 13.478719
+    south: 13.05
+    west_clear: 12.85
+    west_entry: 12.25
+  lower_left:
+    axis: y
+    east: 10.24
+    north_clear: 3.2
+    north_entry: 4.35
+    roof_north: 2.374
+    roof_south: 2.021
+    south_clear: 1.45
+    south_entry: 0.8
+    west: 9.48
+  lower_right:
+    east_clear: 16.35
+    east_entry: 17.1
+    north: 1.9
+    roof_east: 15.682
+    roof_west: 15.332
+    south: 1.15
+    west_clear: 13.2
+    west_entry: 12.35
+  upper_right:
+    axis: y
+    east: 19.68
+    north_clear: 13.45
+    north_entry: 14.05
+    roof_north: 12.867
+    roof_south: 12.515
+    south_clear: 11.9
+    south_entry: 11.35
+    west: 18.9
+icp:
+  continuous: true
+  enable: true
+  min_inlier_ratio: 0.4
+  min_overlap_ratio: 0.5
+  pcd_to_map:
+  - 0.0
+  - 0.0
+  - 0.0
+  target_pcd: resource/maps/pcd/rmuc_2026.pcd
+map: maps/rmuc_2026.yaml
+real_folding_spawn:
+  z: 0.106
+real_spawn:
+  x: 4.6
+  y: 7.3
+  yaw: 0.04
+  z: 0.11
+spawn:
+  x: 4.234
+  y: 7.3
+  yaw: 0.04
+  z: 0.11
+spawn_clearance: 0.0
+tunnel_passage_speed: 0.1
+world: resource/worlds/rmuc_2026_world.sdf

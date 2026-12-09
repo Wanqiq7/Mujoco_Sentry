@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Convert the read-only RMUC STL into shared optical and rigid triangle surfaces."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+import shutil
+import subprocess
+import yaml
+
+import numpy as np
+
+parser = argparse.ArgumentParser()
+parser.add_argument("source", type=Path)
+parser.add_argument("destination", type=Path)
+parser.add_argument(
+    "--simulation-share",
+    type=Path,
+    help="Read-only sentry_simulation share/source directory with maps and config/worlds.yaml",
+)
+args = parser.parse_args()
+source = args.source.resolve()
+destination = args.destination.resolve()
+if source == destination or source in destination.parents:
+    parser.error("destination must differ from the source")
+share = (args.simulation_share or source.parents[4]).resolve()
+if destination == share or share in destination.parents:
+    parser.error("destination must be outside the read-only simulation package")
+worlds = share / "config/worlds.yaml"
+inputs = {
+    "map.yaml": share / "maps/rmuc_2026.yaml",
+    "rmuc_2026.pgm": share / "maps/rmuc_2026.pgm",
+    "map.pcd": share / "resource/maps/pcd/rmuc_2026.pcd",
+    "world.yaml": worlds,
+}
+for path in inputs.values():
+    if not path.is_file():
+        parser.error(f"missing read-only input: {path}")
+raw = source.read_bytes()
+count = struct.unpack_from("<I", raw, 80)[0]
+if len(raw) != 84 + 50 * count:
+    parser.error("expected binary STL")
+records = np.frombuffer(
+    raw,
+    dtype=np.dtype(
+        [("normal", "<f4", 3), ("vertices", "<f4", (3, 3)), ("attr", "<u2")]
+    ),
+    offset=84,
+)
+vertices, indices = np.unique(
+    records["vertices"].reshape(-1, 3), axis=0, return_inverse=True
+)
+faces = indices.reshape(-1, 3)
+valid = (
+    np.linalg.norm(
+        np.cross(
+            vertices[faces[:, 1]] - vertices[faces[:, 0]],
+            vertices[faces[:, 2]] - vertices[faces[:, 0]],
+        ),
+        axis=1,
+    )
+    > 1e-10
+)
+faces = faces[valid]
+destination.mkdir(parents=True, exist_ok=True)
+mesh = destination / "rmuc_2026.obj"
+with mesh.open("w") as stream:
+    np.savetxt(stream, vertices, fmt="v %.9g %.9g %.9g")
+    np.savetxt(stream, faces + 1, fmt="f %d %d %d")
+(destination / "rmuc_2026.xml").write_text(
+    """<mujoco>
+  <option integrator="implicitfast"/>
+  <custom><numeric name="sentry_replace_ground" data="1"/></custom>
+  <asset><mesh name="rmuc_2026_surface" file="rmuc_2026.obj"/></asset>
+  <worldbody>
+    <geom name="rmuc_2026_visual" type="mesh" mesh="rmuc_2026_surface" rgba=".55 .58 .6 1"/>
+    <flexcomp name="rmuc_2026_collision" type="mesh" dim="2" rigid="true" file="rmuc_2026.obj" radius=".0005" group="3">
+      <contact contype="2" conaffinity="1" selfcollide="none" friction=".8 .005 .0001"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>
+"""
+)
+provenance = {
+    "source": str(source),
+    "source_sha256": hashlib.sha256(raw).hexdigest(),
+    "vertices": len(vertices),
+    "triangles": len(faces),
+    "units": "metres",
+    "transform": "identity",
+    "conversion": "deduplicate identical STL vertices; discard zero-area triangles; preserve all remaining triangles",
+    "collision": "rigid dimension-2 MuJoCo flex, 0.5 mm contact radius; no convex hull approximation",
+    "physics": {
+        "integrator": "implicitfast",
+        "step_seconds": 0.0001,
+        "fixed_world_flex_cache": True,
+    },
+    "license": "Upstream sentry_simulation README does not specify an asset license; no additional rights asserted.",
+    "map_resources": {},
+}
+for name, path in inputs.items():
+    provenance["map_resources"][name] = {
+        "source": str(path),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    if name == "world.yaml":
+        (destination / name).write_text(
+            yaml.safe_dump(yaml.safe_load(path.read_text())["rmuc_2026"])
+        )
+    else:
+        shutil.copyfile(path, destination / name)
+revision = subprocess.run(
+    ["git", "-C", str(share), "rev-parse", "HEAD"], capture_output=True, text=True
+)
+provenance["source_revision"] = (
+    revision.stdout.strip() if revision.returncode == 0 else "unavailable"
+)
+(destination / "SOURCE").write_text(json.dumps(provenance, indent=2) + "\n")
+print(f"Converted {len(vertices)} vertices and {len(faces)} triangles to {destination}")

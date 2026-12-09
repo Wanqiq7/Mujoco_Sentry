@@ -1,11 +1,17 @@
 #pragma once
 #include <mujoco/mujoco.h>
 
+#include "lidar.hpp"
 #include <array>
 #include <filesystem>
 #include <memory>
 namespace sentry {
 struct Config {
+  double spawn_x = 0, spawn_y = 0, spawn_z = .037, spawn_yaw = 0;
+  bool lidar_enabled = false;
+  unsigned lidar_segments = 1;
+  std::filesystem::path lidar_pattern, lidar_python, lidar_worker;
+  std::string lidar_backend = "cpu";
   double big_yaw_period = 4, small_yaw_amp = .6108652382, small_yaw_period = 1.5;
   double pitch_amp = .3490658504, pitch_period = 1.15, pitch_turn_fraction = .2;
   double spin = 0, move_speed = 1.5, sprint_speed = 3, move_accel = 6, move_decel = 8;
@@ -48,20 +54,25 @@ struct Sample {
 };
 class Session {
  public:
+  enum class Motion { Navigation, Rotor };
   explicit Session(const std::filesystem::path& model, const Config& config = {});
   ~Session();
   Session(const Session&) = delete;
   void step();
+  void forward();
   void reset();
   void freeze_patrol(bool enabled);
   void pitch_limit(bool enabled);
   void kinematic(bool enabled);
   void command(double vx_world, double vy_world);
+  void command_body(double vx, double vy, double wz, Motion mode = Motion::Navigation);
+  void posture(double big_yaw, double small_yaw, double fold, double pitch);
   void rotor(double spin, bool variable);
   void coupling(bool enabled);
   void slope_compensation(bool enabled);
   void place_on_slope(double angle_deg);
   Sample sample() const;
+  const Mid360* lidar() const;
   mjModel* model() const;
   mjData* data() const;
 

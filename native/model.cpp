@@ -70,7 +70,7 @@ fs::path compatible_mesh(const fs::path& source, const fs::path& output) {
 }
 }  // namespace
 void build_model(const fs::path& assets, const fs::path& cad, const fs::path& output,
-                 bool full_mesh, const Terrain& terrain) {
+                 bool full_mesh, const Terrain& terrain, const fs::path& world_file) {
   tinyxml2::XMLDocument scene, urdf;
   load(scene, assets / "scene-template.xml");
   load(urdf, cad / "360_asm.urdf");
@@ -144,6 +144,13 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
     if (auto* axis = joint->FirstChildElement("axis");
         axis && std::string(target->Name()) == "joint")
       target->SetAttribute("axis", attr(axis, "xyz").c_str());
+    if (!world_file.empty() && (name == "yaw_joint2" || name == "yaw_joint5")) {
+      auto* limit = required(joint, "limit");
+      const auto range = attr(limit, "lower") + " " + attr(limit, "upper");
+      target->SetAttribute("range", range.c_str());
+      target->SetAttribute("solreflimit", "0.001 1");
+      target->SetAttribute("solimplimit", "0.99 0.999 0.001");
+    }
   }
   scene.RootElement()->FirstChildElement("option")->SetAttribute("timestep", "0.0001");
   auto* custom = scene.RootElement()->FirstChildElement("custom");
@@ -159,6 +166,80 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
            << terrain.platform_length << ' ' << terrain.gentle_deg << ' ' << terrain.main_deg;
   numeric->SetAttribute("data", metadata.str().c_str());
   custom->InsertEndChild(numeric);
+  if (!world_file.empty()) {
+    tinyxml2::XMLDocument world;
+    load(world, world_file);
+    if (auto* option = world.RootElement()->FirstChildElement("option")) {
+      if (const auto* integrator = option->Attribute("integrator"))
+        required(scene.RootElement(), "option")->SetAttribute("integrator", integrator);
+    }
+    auto* worldbody = required(scene.RootElement(), "worldbody");
+    if (auto* world_assets = world.RootElement()->FirstChildElement("asset")) {
+      for (auto* element = world_assets->FirstChildElement(); element;
+           element = element->NextSiblingElement()) {
+        if (std::string(element->Name()) != "mesh")
+          throw std::runtime_error("Scene assets currently accept meshes only");
+        auto* copy = element->DeepClone(&scene)->ToElement();
+        auto source = fs::absolute(world_file).parent_path() / attr(element, "file");
+        copy->SetAttribute("file",
+                           fs::relative(source, fs::absolute(output).parent_path()).c_str());
+        root->InsertEndChild(copy);
+      }
+    }
+    const bool replace_ground = named(world.RootElement(), "numeric", "sentry_replace_ground");
+    if (replace_ground) {
+      for (const auto* name : {"floor", "ramp_gentle", "ramp_main", "ramp_platform"})
+        worldbody->DeleteChild(named(worldbody, "geom", name));
+    }
+    auto* objects = required(world.RootElement(), "worldbody");
+    for (auto* element = objects->FirstChildElement(); element;
+         element = element->NextSiblingElement()) {
+      const std::string kind = element->Name();
+      if (kind != "geom" && kind != "flexcomp")
+        throw std::runtime_error("Scene worldbody currently accepts static geoms only");
+      auto* copy = element->DeepClone(&scene)->ToElement();
+      if (kind == "geom") {
+        copy->SetAttribute("group", 2);
+        const bool mesh = element->Attribute("mesh");
+        copy->SetAttribute("contype", mesh ? 0 : 2);
+        copy->SetAttribute("conaffinity", mesh ? 0 : 1);
+      } else if (element->Attribute("file")) {
+        auto* size = required(scene.RootElement(), "size");
+        size->DeleteAttribute("njmax");
+        size->DeleteAttribute("nconmax");
+        size->SetAttribute("memory", "256M");
+        auto source = fs::absolute(world_file).parent_path() / attr(element, "file");
+        copy->SetAttribute("file",
+                           fs::relative(source, fs::absolute(output).parent_path()).c_str());
+      }
+      worldbody->InsertEndChild(copy);
+    }
+    for (const auto* name : {"floor", "ramp_gentle", "ramp_main", "ramp_platform"}) {
+      auto* geom = named(worldbody, "geom", name);
+      if (!geom) continue;
+      geom->SetAttribute("group", 2);
+      geom->SetAttribute("contype", 2);
+      geom->SetAttribute("conaffinity", 1);
+    }
+    // Wheel forces are supplied only by the anisotropic contact model.
+    // CAD mechanism surfaces collide with the world independently of the wheels.
+    for (const auto* name : {"360_base", "yaw_base", "yaw_link1", "big_pitch", "yaw_link3",
+                             "yaw_link4", "small_pitch", "MID360"}) {
+      auto* body = named(worldbody, "body", name);
+      auto* visual = body ? body->FirstChildElement("geom") : nullptr;
+      if (!visual) continue;
+      auto* collision = visual->DeepClone(&scene)->ToElement();
+      collision->SetAttribute("name", (std::string(name) + "_world_collision").c_str());
+      collision->SetAttribute("group", 3);
+      collision->SetAttribute("contype", 1);
+      collision->SetAttribute("conaffinity", 2);
+      body->InsertEndChild(collision);
+    }
+    auto* marker = scene.NewElement("numeric");
+    marker->SetAttribute("name", "sentry_scene");
+    marker->SetAttribute("data", "1");
+    custom->InsertEndChild(marker);
+  }
   double start = terrain.start, height = 0;
   const std::array<const char*, 3> sections = {"gentle", "main", "platform"};
   const std::array<double, 3> lengths = {terrain.gentle_length, terrain.main_length,

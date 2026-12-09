@@ -7,5 +7,5 @@ struct Terrain {
 };
 void build_model(const std::filesystem::path& assets, const std::filesystem::path& cad,
                  const std::filesystem::path& output, bool full_mesh = false,
-                 const Terrain& terrain = {});
+                 const Terrain& terrain = {}, const std::filesystem::path& scene = {});
 }  // namespace sentry

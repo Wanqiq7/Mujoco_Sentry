@@ -26,12 +26,7 @@ int main(int argc, char** argv) try {
     temporary = path;
     o.xml = temporary / "sentry_real.xml";
   }
-  if (o.slope_angle) o.config.main_deg = o.slope_angle;
-  sentry::Terrain terrain{o.config.ramp_start,    o.config.ramp_y,      o.config.ramp_width,
-                          o.config.gentle_length, o.config.main_length, o.config.platform_length,
-                          o.config.gentle_deg,    o.config.main_deg};
-  if (o.rebuild || !std::filesystem::exists(o.xml))
-    sentry::build_model(o.assets, o.model_dir, o.xml, o.full_mesh, terrain);
+  sentry::prepare_model(o);
   if (o.generate_only) {
     cleanup.keep = true;
     std::cout << o.xml << '\n';

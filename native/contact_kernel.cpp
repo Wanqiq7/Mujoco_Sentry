@@ -1,4 +1,5 @@
-// Fixed-size analytic contact arithmetic shared by the native MuJoCo session.
+#include "contact_kernel.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -17,15 +18,10 @@ static double normalize(double* a) {
     for (int j = 0; j < 3; ++j) a[j] /= n;
   return n;
 }
-// p: radius, mu_long, mu_lat, stiffness, damping, slip_eps, rolling_resistance,
-//    ramp_start, ramp_y, width, gentle_length, main_length, platform_length,
-//    gentle_slope, main_slope.
-// out: total force[3], torque about chassis COM[3], wheel reactions[4],
-//      slip[4], normal[4], longitudinal force[4].
-extern "C" void contact_forces(const double* xmat, const double* xpos, const double* xipos,
-                               const double* subtree_com, const double* cvel, const double* qvel,
-                               const int* bodies, const int* dofs, int chassis, const double* p,
-                               double* out) {
+static void calculate_contact(const double* xmat, const double* xpos, const double* xipos,
+                              const double* subtree_com, const double* cvel, const double* qvel,
+                              const int* bodies, const int* dofs, int chassis, const double* p,
+                              const double* surfaces, double* out) {
   std::memset(out, 0, 22 * sizeof(double));
   const double* com = xipos + 3 * chassis;
   const double* omega = cvel + 6 * chassis;
@@ -51,6 +47,10 @@ extern "C" void contact_forces(const double* xmat, const double* xpos, const dou
         height = p[13] * p[10] + p[14] * p[11];
     }
     double normal_dir[3] = {-slope, 0., 1.};
+    if (surfaces) {
+      height = surfaces[4 * i];
+      for (int j = 0; j < 3; ++j) normal_dir[j] = surfaces[4 * i + j + 1];
+    }
     normalize(normal_dir);
     double g[3] = {-normal_dir[0], -normal_dir[1], -normal_dir[2]};
     double down[3], roll[3], lat[3];
@@ -94,4 +94,20 @@ extern "C" void contact_forces(const double* xmat, const double* xpos, const dou
     out[14 + i] = normal;
     out[18 + i] = flong;
   }
+}
+
+extern "C" void contact_forces(const double* xmat, const double* xpos, const double* xipos,
+                               const double* subtree_com, const double* cvel, const double* qvel,
+                               const int* bodies, const int* dofs, int chassis, const double* p,
+                               double* out) {
+  calculate_contact(xmat, xpos, xipos, subtree_com, cvel, qvel, bodies, dofs, chassis, p, nullptr,
+                    out);
+}
+extern "C" void contact_forces_on_surfaces(const double* xmat, const double* xpos,
+                                           const double* xipos, const double* subtree_com,
+                                           const double* cvel, const double* qvel,
+                                           const int* bodies, const int* dofs, int chassis,
+                                           const double* p, const double* surfaces, double* out) {
+  calculate_contact(xmat, xpos, xipos, subtree_com, cvel, qvel, bodies, dofs, chassis, p, surfaces,
+                    out);
 }

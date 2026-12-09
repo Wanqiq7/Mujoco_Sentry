@@ -567,6 +567,23 @@ class Gimbal {
       target_yaw_rate_ref_ = target_yaw_accel_ref_ = 0.0f;
       return;
     }
+    if (simulation_policy_.joint_reference &&
+        current_mode_ != GimbalEvent::SET_MODE_RELAX) {
+      // A simulation posture producer supplies joint-space references. Convert
+      // them using the same measured encoders and IMUs, then retain the normal
+      // limit, solver and motor submission path below.
+      const auto& ref = *simulation_policy_.joint_reference;
+      target_big_world_yaw_ = big_yaw_euler_.Yaw() + ref.big_yaw_rad -
+                              (motor_yaw_feedback_.abs_angle - PARAM.yaw_zero);
+      target_world_yaw_ = euler_.Yaw() + ref.small_yaw_rad - small_yaw_relative_angle_;
+      target_world_pitch_ = euler_.Pitch() + ref.pitch_rad - pitch_relative_angle_;
+      target_yaw_rate_ref_ = target_yaw_accel_ref_ = 0.0f;
+      target_lqr_yaw_rate_ = target_lqr_yaw_accel_ = 0.0f;
+      target_lqr_pitch_rate_ = target_lqr_pitch_accel_ = 0.0f;
+      waiting_mode_event_ = ai_gimbal_reference_active_ = false;
+      target_initialized_ = true;
+      return;
+    }
     const bool automatic = cmd_data_.control_mode == CMD::Mode::CMD_AUTO_CTRL;
     // A freshly published command can precede its switch event. Keep the
     // established position reference until SetMode applies that event.
@@ -836,6 +853,10 @@ class Gimbal {
         } else if (fold_action == Pldx::FoldAction::TOP) {
           target = PARAM.fold_top_rad;
         }
+        if (simulation_policy_.joint_reference) {
+          target = std::clamp(simulation_policy_.joint_reference->fold_rad,
+                              PARAM.fold_bottom_rad, PARAM.fold_top_rad);
+        }
         const float reference = fold_reference_rad_.value_or(angle);
         const float max_step = PARAM.fold_ramp_rad_s * dt_;
         const float step = std::clamp(target - reference, -max_step, max_step);
@@ -925,7 +946,7 @@ class Gimbal {
         // window, including RECENTER's feedback-derived follow target.
         if (!waiting_mode_event_ || !target_big_yaw_reference_rad_) {
           target_big_yaw_reference_rad_ =
-              patrol ? target_big_world_yaw_
+              (patrol || simulation_policy_.joint_reference) ? target_big_world_yaw_
               : hold ? auto_aim_yaw_.hold_world_yaw_rad
                      : big_yaw_position + syaw_follow_error;
         }
@@ -934,7 +955,7 @@ class Gimbal {
              // Follow position with gyro damping; feeding the measured rate
              // back as a reference would cancel that damping.
              .omega_rad_s =
-                 waiting_mode_event_ || hold || imu_yaw_control ? 0.0f
+                 waiting_mode_event_ || hold || imu_yaw_control || simulation_policy_.joint_reference ? 0.0f
                  : patrol ? static_cast<float>(LibXR::TWO_PI) /
                                 PARAM.patrol.big_yaw_period_s
                           : big_yaw_rate + (syaw_follow_error == 0.0f
@@ -1168,6 +1189,13 @@ class Gimbal {
     return yaw_disturbance_;
   }
 
+  struct SimulationJointReference {
+    // Calibrated motor coordinates in radians, matching Update() feedback.
+    float big_yaw_rad = 0.0f;
+    float small_yaw_rad = 0.0f;
+    float pitch_rad = 0.0f;
+    float fold_rad = 0.0f;
+  };
   struct SimulationPolicy {
     bool disturbance_during_patrol = false;
     float pitch_position_accel_limit_rad_s2 = 0.0f;
@@ -1175,6 +1203,7 @@ class Gimbal {
     float fold_hold_kd_nm_s_rad = 0.0f;
     bool freeze_patrol = false;
     bool pitch_limit = true;
+    std::optional<SimulationJointReference> joint_reference;
   };
   void SetSimulationPolicy(const SimulationPolicy& policy) {
     LibXR::Mutex::LockGuard guard(control_mutex_);
@@ -1205,6 +1234,7 @@ class Gimbal {
     patrol_elapsed_s_ = patrol_yaw_phase_s_ = patrol_relative_ref_ = 0;
     fold_reference_rad_.reset();fold_hold_rad_.reset();fold_target_.reset();configuration_fold_.reset();
     fold_engaged_ = false;last_fold_action_ = Pldx::FoldAction::RELEASE;
+    simulation_policy_.joint_reference.reset();
     yaw_joint_sequence_ = 0;last_fold_control_revision_ = 0;
     last_online_time_ = LibXR::Timebase::GetMicroseconds();dt_ = 0;
     for(auto* motor : {motor_yaw_,motor_syaw_,motor_pit_,motor_fold_}) {motor->Relax();motor->ClearError();}

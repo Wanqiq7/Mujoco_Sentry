@@ -1,3 +1,5 @@
+#include "contact_kernel.hpp"
+
 #include "session.hpp"
 
 #include <cmath>
@@ -8,9 +10,8 @@
 #include "Chassis.hpp"
 #include "Gimbal.hpp"
 #include "runtime.hpp"
-extern "C" void contact_forces(const double*, const double*, const double*, const double*,
-                               const double*, const double*, const int*, const int*, int,
-                               const double*, double*);
+#include "static_scene.hpp"
+
 namespace sentry {
 namespace {
 class SimMotor final : public Motor {
@@ -51,6 +52,7 @@ LibXR::EulerAngle<float> euler(const double* quat) {
 }  // namespace
 struct Session::Impl {
   Runtime runtime;
+  std::unique_ptr<Mid360> lidar;
   std::unique_ptr<mjModel, decltype(&mj_deleteModel)> model{nullptr, mj_deleteModel};
   std::unique_ptr<mjData, decltype(&mj_deleteData)> data{nullptr, mj_deleteData};
   CMD cmd;
@@ -62,6 +64,10 @@ struct Session::Impl {
   Gimbal::SimulationPolicy gimbal_policy{};
   uint64_t clock_ticks = 0;
   double requested_vx = 0, requested_vy = 0, command_vx = 0, command_vy = 0, mass_kg = 0;
+  bool external_command = false;
+  Motion motion = Motion::Navigation;
+  std::array<double, 3> body_command{};
+  uint64_t command_tick = 0;
   Chassis<Omni>::Param chassis_config{};
   Omni::SimulationPolicy policy{};
   LibXR::Topic ce{LibXR::Topic::FindOrCreate<LibXR::EulerAngle<float>>("chassis_euler")};
@@ -94,11 +100,14 @@ struct Session::Impl {
                               std::tan(3 * M_PI / 180),
                               std::tan(12 * M_PI / 180)};
   int chassis = 0;
+  bool scene_contact = false;
+  bool static_scene = false;
   uint64_t ticks = 0;
   Impl(const std::filesystem::path& file, const Config& cfg) : config(cfg) {
     char error[2048]{};
     model.reset(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)));
     if (!model) throw std::runtime_error(error);
+    scene_contact = mj_name2id(model.get(), mjOBJ_NUMERIC, "sentry_scene") >= 0;
     int terrain_id = mj_name2id(model.get(), mjOBJ_NUMERIC, "sentry_terrain");
     const double terrain[] = {cfg.ramp_start,    cfg.ramp_y,      cfg.ramp_width,
                               cfg.gentle_length, cfg.main_length, cfg.platform_length,
@@ -110,8 +119,16 @@ struct Session::Impl {
         throw std::runtime_error("XML terrain differs from simulation config; use --rebuild-xml");
     model->opt.timestep = cfg.contact_step;
     data.reset(mj_makeData(model.get()));
+    auto* spawn = model->key_qpos;
+    spawn[0] = cfg.spawn_x;
+    spawn[1] = cfg.spawn_y;
+    spawn[2] = cfg.spawn_z;
+    spawn[3] = std::cos(cfg.spawn_yaw / 2);
+    spawn[4] = spawn[5] = 0;
+    spawn[6] = std::sin(cfg.spawn_yaw / 2);
     mj_resetDataKeyframe(model.get(), data.get(), 0);
     mj_forward(model.get(), data.get());
+    static_scene = has_static_scene(model.get());
     auto id = [&](mjtObj type, const char* name) {
       int v = mj_name2id(model.get(), type, name);
       if (v < 0) throw std::runtime_error(std::string("Missing model object: ") + name);
@@ -269,20 +286,28 @@ struct Session::Impl {
   }
   ~Impl() { runtime.stop(); }
   void feed() {
+    const bool variable_rotor = config.variable_rotor &&
+                                (!external_command || motion == Motion::Rotor);
+    if (policy.variable_rotor != variable_rotor) {
+      policy.variable_rotor = variable_rotor;
+      chassis_controller->SetSimulationPolicy(policy);
+    }
     CMD::Data rc{}, ai{};
     rc.chassis_online = rc.gimbal_online = true;
     rc.remote.enabled = true;
     rc.remote.mode = rc.remote.gimbal_mode = CMD::Mode::CMD_AUTO_CTRL;
     rc.remote.motion = CMD::ChassisMotion::ROTOR;
     ai.gimbal_online = ai.chassis_online = true;
-    ai.chassis_motion = CMD::ChassisMotion::NAVIGATION_ROTOR;
+    ai.chassis_motion = !external_command || motion == Motion::Rotor
+                            ? CMD::ChassisMotion::NAVIGATION_ROTOR
+                            : CMD::ChassisMotion::NAVIGATION;
     auto angles = euler(data->qpos + 3);
     const double yaw = angles.Yaw(), c = std::cos(yaw), s = std::sin(yaw);
     const double body_x = c * command_vx + s * command_vy,
                  body_y = -s * command_vx + c * command_vy;
     ai.chassis.vx = -body_y;
     ai.chassis.vy = body_x;
-    ai.chassis.wz = config.spin * std::min(1., ticks * .001);
+    ai.chassis.wz = external_command ? body_command[2] : config.spin * std::min(1., ticks * .001);
     cmd.FeedRC(rc);
     cmd.SetCtrlMode(CMD::Mode::CMD_AUTO_CTRL);
     cmd.FeedAI(ai);
@@ -328,6 +353,12 @@ struct Session::Impl {
     }
   }
   void step() {
+    if (external_command) {
+      if (ticks - command_tick >= 250) body_command = {};
+      double yaw = euler(data->qpos + 3).Yaw();
+      requested_vx = std::cos(yaw) * body_command[0] - std::sin(yaw) * body_command[1];
+      requested_vy = std::sin(yaw) * body_command[0] + std::cos(yaw) * body_command[1];
+    }
     auto shaped = Pldx::ChassisControl::ShapeTranslation(
         {command_vx, command_vy}, {requested_vx, requested_vy}, config.move_accel,
         config.move_decel, .001);
@@ -377,12 +408,33 @@ struct Session::Impl {
     }
     for (int sub = 0; sub < std::llround(.001 / config.contact_step); ++sub) {
       mju_zero(data->qfrc_applied, model->nv);
-      contact_forces(data->xmat, data->xpos, data->xipos, data->subtree_com, data->cvel, data->qvel,
-                     bodies.data(), dofs.data(), chassis, contact_param, contact);
+      if (scene_contact) {
+        double surfaces[16]{};
+        const mjtByte groups[6] = {0, 0, 1, 0, 0, 0};
+        const mjtNum direction[3] = {0, 0, -1};
+        for (int wheel = 0; wheel < 4; ++wheel) {
+          const auto* axle = data->xpos + 3 * bodies[wheel];
+          const mjtNum origin[3] = {axle[0], axle[1], axle[2] + .02};
+          int geom = -1;
+          mjtNum normal[3]{};
+          double distance = mj_ray(model.get(), data.get(), origin, direction, groups, 1, -1,
+                                   &geom, normal);
+          surfaces[4 * wheel] = distance >= 0 && normal[2] > .05 ? origin[2] - distance : -1e6;
+          for (int axis = 0; axis < 3; ++axis)
+            surfaces[4 * wheel + axis + 1] = distance >= 0 ? normal[axis] : direction[axis] * -1;
+        }
+        contact_forces_on_surfaces(data->xmat, data->xpos, data->xipos, data->subtree_com,
+                                   data->cvel, data->qvel, bodies.data(), dofs.data(), chassis,
+                                   contact_param, surfaces, contact);
+      } else {
+        contact_forces(data->xmat, data->xpos, data->xipos, data->subtree_com, data->cvel,
+                       data->qvel, bodies.data(), dofs.data(), chassis, contact_param, contact);
+      }
       mj_applyFT(model.get(), data.get(), contact, contact + 3, data->xipos + 3 * chassis, chassis,
                  data->qfrc_applied);
       for (int i = 0; i < 4; ++i) data->qfrc_applied[dofs[i]] += contact[6 + i];
-      mj_step(model.get(), data.get());
+      if (static_scene) step_static_scene(model.get(), data.get());
+      else mj_step(model.get(), data.get());
     }
     ++ticks;
     ++clock_ticks;
@@ -390,14 +442,37 @@ struct Session::Impl {
   }
 };
 Session::Session(const std::filesystem::path& model, const Config& config)
-    : impl_(std::make_unique<Impl>(model, config)) {}
+    : impl_(std::make_unique<Impl>(model, config)) {
+  if (config.lidar_enabled) {
+    impl_->lidar = std::make_unique<Mid360>(impl_->model.get(), config.lidar_pattern,
+                                               config.lidar_backend, model, config.lidar_python,
+                                               config.lidar_worker, config.lidar_segments);
+    impl_->lidar->update(impl_->model.get(), impl_->data.get());
+  }
+}
 Session::~Session() = default;
-void Session::step() { impl_->step(); }
+void Session::step() {
+  impl_->step();
+  if (impl_->lidar) impl_->lidar->update(impl_->model.get(), impl_->data.get());
+}
+void Session::forward() {
+  auto& p = *impl_;
+  if (p.static_scene) forward_static_scene(p.model.get(), p.data.get());
+  else mj_forward(p.model.get(), p.data.get());
+}
+const Mid360* Session::lidar() const { return impl_->lidar.get(); }
 void Session::reset() {
   auto& p = *impl_;
   mj_resetDataKeyframe(p.model.get(), p.data.get(), 0);
   mj_forward(p.model.get(), p.data.get());
   p.ticks = 0;
+  p.body_command = {};
+  p.command_tick = 0;
+  p.motion = Motion::Navigation;
+  if (p.lidar) {
+    p.lidar->reset();
+    p.lidar->update(p.model.get(), p.data.get());
+  }
   p.requested_vx = p.requested_vy = p.command_vx = p.command_vy = 0;
   for (auto* motor : {&p.pitch, &p.big, &p.small, &p.fold, &p.wheels[0], &p.wheels[1], &p.wheels[2],
                       &p.wheels[3]}) {
@@ -421,6 +496,14 @@ void Session::freeze_patrol(bool enabled) {
   p.gimbal_policy.freeze_patrol = enabled;
   p.gimbal->SetSimulationPolicy(p.gimbal_policy);
 }
+void Session::posture(double big_yaw, double small_yaw, double fold, double pitch) {
+  for (double angle : {big_yaw, small_yaw, fold, pitch})
+    if (!std::isfinite(angle)) throw std::runtime_error("Non-finite posture target");
+  auto& p = *impl_;
+  p.gimbal_policy.joint_reference = Gimbal::SimulationJointReference{
+      float(big_yaw - M_PI / 4), float(small_yaw), float(1.6 - pitch), float(-fold)};
+  p.gimbal->SetSimulationPolicy(p.gimbal_policy);
+}
 void Session::pitch_limit(bool enabled) {
   auto& p = *impl_;
   p.gimbal_policy.pitch_limit = enabled;
@@ -431,12 +514,22 @@ void Session::kinematic(bool enabled) {
   reset();
 }
 void Session::command(double vx, double vy) {
+  impl_->external_command = false;
   impl_->requested_vx = vx;
   impl_->requested_vy = vy;
+}
+void Session::command_body(double vx, double vy, double wz, Motion mode) {
+  if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(wz))
+    throw std::invalid_argument("Body velocity must be finite");
+  impl_->external_command = true;
+  impl_->body_command = {vx, vy, wz};
+  impl_->motion = mode;
+  impl_->command_tick = impl_->ticks;
 }
 void Session::rotor(double spin, bool variable) {
   auto& p = *impl_;
   p.config.spin = spin;
+  p.config.variable_rotor = variable;
   p.policy.variable_rotor = variable;
   p.chassis_controller->SetSimulationPolicy(p.policy);
 }
@@ -462,6 +555,10 @@ void Session::place_on_slope(double degrees) {
   p.data->qpos[5] = -std::sin(angle / 2);
   p.data->qpos[6] = 0;
   mj_forward(p.model.get(), p.data.get());
+  if (p.lidar) {
+    p.lidar->reset();
+    p.lidar->update(p.model.get(), p.data.get());
+  }
 }
 mjModel* Session::model() const { return impl_->model.get(); }
 mjData* Session::data() const { return impl_->data.get(); }

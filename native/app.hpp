@@ -5,8 +5,9 @@
 #include "session.hpp"
 namespace sentry {
 struct Options {
+  double rate = 1.;
   Config config;
-  std::filesystem::path assets, model_dir, xml, csv, snapshot_dir, video, config_file;
+  std::filesystem::path assets, model_dir, xml, csv, snapshot_dir, video, config_file, lidar_ply, scene;
   std::string move_profile = "none", mode = "dynamics", camera = "iso";
   double duration = 4.5, move_duration = 8, slope_angle = 0;
   int fps = 30, width = 1440, height = 900;
@@ -15,6 +16,7 @@ struct Options {
        follow_camera = true, check = false;
 };
 Options options(int argc, char** argv);
+void prepare_model(Options&);
 void record_provenance(const Options&);
 std::array<double, 2> move_profile(const Options&, double time);
 class Recorder {

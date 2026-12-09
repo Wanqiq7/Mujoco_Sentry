@@ -1,0 +1,728 @@
+#!/usr/bin/env python3
+"""Acceptance through the public launcher and live ROS interfaces."""
+import argparse
+import math
+import bisect
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import time
+
+import rclpy
+from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
+from rosgraph_msgs.msg import Clock
+from livox_ros_driver2.msg import CustomMsg
+from sensor_msgs.msg import Imu
+from tf2_msgs.msg import TFMessage
+from ros_interfaces.msg import YawJointState
+from rclpy.action import ActionClient
+from nav2_msgs.action import NavigateToPose
+from std_msgs.msg import String, UInt32, Bool, Float64, Empty
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--navigation-prefix", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument(
+        "--scenario",
+        choices=(
+            "bridge",
+            "motion",
+            "lio",
+            "dynamic",
+            "navigation",
+            "posture",
+            "tunnel_physics",
+            "tunnel",
+            "rmuc_navigation",
+            "rmuc_tunnel",
+            "lifecycle",
+            "rmuc_lifecycle",
+            "axes",
+            "frames",
+            "missing_joints",
+            "missing_lio",
+        ),
+        default="bridge",
+    )
+    parser.add_argument("--spawn", type=float, nargs=4, metavar=("X", "Y", "Z", "YAW"))
+    parser.add_argument("--goal", type=float, nargs=2, metavar=("X", "Y"))
+    parser.add_argument("--output-parent", type=Path)
+    parser.add_argument("--launcher", type=Path)
+    parser.add_argument("--backend", choices=("cpu", "warp"), default="cpu")
+    parser.add_argument(
+        "--lidar-python",
+        type=Path,
+        help="Python environment with mujoco-lidar[warp]; also accepts SENTRY_LIDAR_PYTHON",
+    )
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    output_parent = args.output_parent or root / "output"
+    output_parent.mkdir(parents=True, exist_ok=True)
+    launcher = args.launcher or Path(__file__).resolve().with_name("sentry-ros")
+    if not launcher.exists():
+        launcher = root / "scripts/sentry-ros"
+    rclpy.init()
+    node = rclpy.create_node("mujoco_acceptance")
+    clocks, poses = [], []
+    node.create_subscription(
+        Clock,
+        "/clock",
+        lambda m: clocks.append(m.clock.sec + m.clock.nanosec * 1e-9),
+        100,
+    )
+    node.create_subscription(Odometry, "/sim/ground_truth/odom", poses.append, 100)
+    transforms = {}
+
+    def transform(message):
+        for item in message.transforms:
+            transforms.setdefault(
+                (item.header.frame_id, item.child_frame_id), set()
+            ).add(item.header.frame_id)
+
+    node.create_subscription(TFMessage, "/tf", transform, 100)
+    node.create_subscription(
+        TFMessage,
+        "/tf_static",
+        transform,
+        rclpy.qos.QoSProfile(
+            depth=100, durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL
+        ),
+    )
+    mode_pub = node.create_publisher(String, "/sim/motion_mode", 10)
+    world_pub = node.create_publisher(Twist, "/cmd_vel_mpc", 10)
+    command_pub = node.create_publisher(Twist, "/sim/cmd_vel", 10)
+    posture_pub = node.create_publisher(String, "/sentry/gimbal/posture", 10)
+    pause_pub = node.create_publisher(Bool, "/sim/pause", 10)
+    rate_pub = node.create_publisher(Float64, "/sim/rate", 10)
+    reset_pub = node.create_publisher(Empty, "/sim/reset", 10)
+    statuses = []
+    node.create_subscription(
+        String,
+        "/sentry/gimbal/status",
+        lambda m: statuses.append(json.loads(m.data)),
+        100,
+    )
+    clouds, imus, yaws, estimates = [], [], [], []
+
+    def cloud(message):
+        offsets = [p.offset_time for p in message.points]
+        clouds.append(
+            dict(
+                time=message.timebase * 1e-9,
+                count=message.point_num,
+                valid=message.point_num == len(message.points)
+                and all(p.tag == 0x10 and p.line < 4 for p in message.points),
+                max_offset=max(offsets, default=0),
+                ordered=all(a <= b for a, b in zip(offsets, offsets[1:])),
+            )
+        )
+
+    node.create_subscription(
+        CustomMsg, "/livox/lidar", cloud, rclpy.qos.qos_profile_sensor_data
+    )
+    node.create_subscription(
+        Imu, "/sim/imu", imus.append, rclpy.qos.qos_profile_sensor_data
+    )
+    node.create_subscription(YawJointState, "/sentry/yaw_joint_state", yaws.append, 200)
+    node.create_subscription(Odometry, "/chassis/odom", estimates.append, 200)
+    navigator = ActionClient(node, NavigateToPose, "/navigate_to_pose")
+    targets = {
+        "navigation": (0.8, 0.6),
+        "rmuc_navigation": (5.4, 7.3),
+        "rmuc_tunnel": (9.86, 0.8),
+        "rmuc_lifecycle": (9.86, 0.8),
+    }
+    lifecycle = args.scenario in ("lifecycle", "rmuc_lifecycle")
+    target_xy = args.goal or targets.get(args.scenario, (3.2, -1.95))
+    goal_request = goal_result = None
+    goal_done_at = None
+    finish_requested = False
+    contacts = []
+    pause_started = pause_clock = None
+    resumed = reset_sent = reset_seen = False
+    node.create_subscription(
+        UInt32,
+        "/sim/contact_count",
+        lambda m: contacts.append((clocks[-1] if clocks else 0, m.data)),
+        100,
+    )
+    process = None
+    try:
+        for run in range(2 if args.scenario == "bridge" else 1):
+            clocks.clear()
+            poses.clear()
+            out = tempfile.mkdtemp(prefix=f"ros-{args.scenario}-", dir=output_parent)
+            command = [
+                str(launcher),
+                "--navigation-prefix",
+                str(args.navigation_prefix),
+                "--binary",
+                str(args.binary),
+                "--output",
+                out,
+                "--phase",
+                "bridge",
+                "--world",
+                "simple",
+                "--duration",
+                "2",
+                "--lidar-backend",
+                args.backend,
+            ]
+            if args.backend == "warp" and args.lidar_python:
+                command += ["--lidar-python", str(args.lidar_python)]
+            if args.scenario == "motion":
+                command += ["--duration", "5", "--spawn-yaw", "1.5707963267948966"]
+            if args.scenario in ("lio", "dynamic"):
+                command += ["--phase", "lio", "--duration", "12", "--scene", "simple"]
+            if args.scenario == "navigation":
+                command += [
+                    "--phase",
+                    "navigation",
+                    "--duration",
+                    "40",
+                    "--scene",
+                    "simple",
+                    "--spawn-yaw",
+                    ".4",
+                ]
+            if args.scenario == "rmuc_navigation":
+                command += [
+                    "--phase",
+                    "navigation",
+                    "--world",
+                    "rmuc-2026",
+                    "--duration",
+                    "64",
+                ]
+            if args.scenario in ("rmuc_tunnel", "rmuc_lifecycle"):
+                command += [
+                    "--phase",
+                    "full",
+                    "--world",
+                    "rmuc-2026",
+                    "--duration",
+                    "180",
+                ]
+            if args.scenario == "posture":
+                command += ["--duration", "24", "--scene", "simple"]
+            if args.scenario in ("tunnel_physics", "tunnel", "lifecycle"):
+                command += [
+                    "--duration",
+                    "36",
+                    "--world",
+                    "simple-tunnel",
+                    "--spawn-y",
+                    "-1.95",
+                ]
+                if args.scenario in ("tunnel", "lifecycle"):
+                    command += ["--phase", "full"]
+                if args.scenario == "lifecycle":
+                    command += ["--duration", "75"]
+            if args.scenario in ("axes", "frames"):
+                command += ["--duration", "24", "--spawn-yaw", ".4", "--variable-rotor"]
+                if args.scenario == "frames":
+                    command += ["--phase", "navigation", "--duration", "29"]
+            if args.scenario in ("missing_joints", "missing_lio"):
+                hidden = (
+                    "/sim/gimbal/joint_states"
+                    if args.scenario == "missing_joints"
+                    else "/livox/lidar"
+                )
+                command += [
+                    "--phase",
+                    "full",
+                    "--duration",
+                    "12",
+                    "--ros-args",
+                    "-r",
+                    hidden + ":=/acceptance/missing",
+                ]
+            if args.spawn:
+                for name, value in zip(("x", "y", "z", "yaw"), args.spawn):
+                    command += ["--spawn-" + name, str(value)]
+            with open(Path(out) / "test.log", "w") as log:
+                wall_started = time.monotonic()
+                process = subprocess.Popen(command, stdout=log, stderr=log)
+                deadline = time.monotonic() + (3600 if lifecycle else 1800)
+                while process.poll() is None and time.monotonic() < deadline:
+                    rclpy.spin_once(node, timeout_sec=0.05)
+                    if lifecycle and clocks:
+                        t = clocks[-1]
+                        folding = (
+                            statuses
+                            and statuses[-1].get("target") == "folded"
+                            and not statuses[-1].get("ready")
+                        )
+                        if pause_started is None and folding:
+                            pause_pub.publish(Bool(data=True))
+                            pause_started = time.monotonic()
+                        if pause_started and not resumed:
+                            elapsed = time.monotonic() - pause_started
+                            if elapsed > 0.5 and pause_clock is None:
+                                pause_clock = t
+                            if elapsed > 1.5:
+                                assert t == pause_clock, "clock advanced while paused"
+                                pause_pub.publish(Bool(data=False))
+                                rate_pub.publish(Float64(data=2.0))
+                                resumed = True
+                        if (
+                            resumed
+                            and not reset_sent
+                            and folding
+                            and t > pause_clock + 0.05
+                        ):
+                            reset_pub.publish(Empty())
+                            reset_sent = True
+                        if (
+                            reset_sent
+                            and not reset_seen
+                            and len(clocks) > 1
+                            and clocks[-1] < clocks[-2]
+                        ):
+                            reset_seen = True
+                            goal_request = goal_result = None
+                    if args.scenario == "motion" and clocks and 0.3 < clocks[-1] < 1.8:
+                        move = Twist()
+                        move.linear.x = 0.5
+                        command_pub.publish(move)
+                    if args.scenario in ("axes", "frames") and clocks:
+                        t = clocks[-1]
+                        move = Twist()
+                        vectors = [
+                            (1, 3, 0.3, 0, 0),
+                            (4, 6, -0.3, 0, 0),
+                            (7, 9, 0, 0.3, 0),
+                            (10, 12, 0, -0.3, 0),
+                            (13, 15, 0.2, 0.2, 0),
+                            (16, 18, 0, 0, 0.6),
+                            (19, 22, 0.2, 0, 0.6),
+                        ]
+                        if args.scenario == "frames":
+                            vectors = [
+                                (a + 5, b + 5, x, y, w) for a, b, x, y, w in vectors
+                            ]
+                        for start, end, x, y, w in vectors:
+                            if start < t < end:
+                                move.linear.x = float(x)
+                                move.linear.y = float(y)
+                                move.angular.z = float(w)
+                        if t > (24 if args.scenario == "frames" else 19):
+                            mode_pub.publish(String(data="rotor"))
+                        (
+                            world_pub if args.scenario == "frames" else command_pub
+                        ).publish(move)
+                    if args.scenario == "dynamic" and clocks and 6.0 < clocks[-1] < 9.0:
+                        move = Twist()
+                        move.linear.x = 0.3
+                        move.linear.y = 0.2
+                        move.angular.z = 0.5
+                        command_pub.publish(move)
+                    if (
+                        args.scenario in ("navigation", "rmuc_navigation")
+                        and clocks
+                        and clocks[-1] > 9
+                        and navigator.server_is_ready()
+                        and goal_request is None
+                    ):
+                        goal = NavigateToPose.Goal()
+                        goal.pose.header.frame_id = "map"
+                        goal.pose.pose.position.x = target_xy[0]
+                        goal.pose.pose.position.y = target_xy[1]
+                        goal.pose.pose.orientation.w = 1.0
+                        goal_request = navigator.send_goal_async(goal)
+                        print("Goal sent", flush=True)
+                    if (
+                        goal_request is not None
+                        and goal_request.done()
+                        and goal_result is None
+                    ):
+                        assert goal_request.result().accepted, "goal rejected"
+                        goal_result = goal_request.result().get_result_async()
+                    if args.scenario == "posture" and clocks:
+                        if 7 < clocks[-1] < 7.2:
+                            posture_pub.publish(String(data="folded"))
+                        elif 16 < clocks[-1] < 16.2:
+                            posture_pub.publish(String(data="normal"))
+                    if args.scenario == "tunnel_physics" and clocks:
+                        t = clocks[-1]
+                        if 4 < t < 12 or 22 < t < 31:
+                            move = Twist()
+                            move.linear.x = 0.4
+                            command_pub.publish(move)
+                        if 13 < t < 13.2:
+                            posture_pub.publish(String(data="folded"))
+                    if (
+                        args.scenario
+                        in ("tunnel", "lifecycle", "rmuc_tunnel", "rmuc_lifecycle")
+                        and (not reset_sent or reset_seen)
+                        and clocks
+                        and clocks[-1] > 10
+                        and navigator.server_is_ready()
+                        and goal_request is None
+                    ):
+                        goal = NavigateToPose.Goal()
+                        goal.pose.header.frame_id = "map"
+                        goal.pose.pose.position.x = target_xy[0]
+                        goal.pose.pose.position.y = target_xy[1]
+                        goal.pose.pose.orientation.w = 1.0
+                        goal_request = navigator.send_goal_async(goal)
+                    if (
+                        goal_request is not None
+                        and goal_request.done()
+                        and goal_result is None
+                    ):
+                        assert goal_request.result().accepted, "goal rejected"
+                        goal_result = goal_request.result().get_result_async()
+                    if (
+                        goal_result is not None
+                        and goal_result.done()
+                        and (not lifecycle or reset_seen)
+                    ):
+                        if goal_done_at is None:
+                            goal_done_at = clocks[-1]
+                        if clocks[-1] > goal_done_at + 2 and not finish_requested:
+                            process.send_signal(signal.SIGINT)
+                            finish_requested = True
+                if process.poll() is None:
+                    process.send_signal(signal.SIGINT)
+                    process.wait(timeout=10)
+                assert process.returncode == 0, (Path(out) / "test.log").read_text()
+
+            def trajectory(messages):
+                return [
+                    [
+                        m.header.stamp.sec + m.header.stamp.nanosec * 1e-9,
+                        m.pose.pose.position.x,
+                        m.pose.pose.position.y,
+                        m.pose.pose.position.z,
+                        m.pose.pose.orientation.x,
+                        m.pose.pose.orientation.y,
+                        m.pose.pose.orientation.z,
+                        m.pose.pose.orientation.w,
+                        m.twist.twist.linear.x,
+                        m.twist.twist.linear.y,
+                        m.twist.twist.angular.z,
+                    ]
+                    for m in messages
+                ]
+
+            (Path(out) / "trajectories.json").write_text(
+                json.dumps(
+                    dict(
+                        truth=trajectory(poses),
+                        lio=trajectory(estimates),
+                        contacts=contacts,
+                        postures=statuses,
+                    )
+                )
+            )
+            (Path(out) / "result.json").write_text(
+                json.dumps(
+                    {
+                        "scenario": args.scenario,
+                        "backend": args.backend,
+                        "action_status": (
+                            goal_result.result().status
+                            if goal_result is not None and goal_result.done()
+                            else None
+                        ),
+                        "wall_seconds": time.monotonic() - wall_started,
+                        "clock_samples": len(clocks),
+                        "last_simulation_time": clocks[-1] if clocks else None,
+                        "final_truth": trajectory(poses[-1:]),
+                        "reset_seen": reset_seen,
+                    },
+                    indent=2,
+                )
+            )
+            assert len(clocks) > 50 and len(poses) > 50, (len(clocks), len(poses))
+            if not lifecycle:
+                assert all(
+                    b > a for a, b in zip(clocks, clocks[1:])
+                ), "clock must advance"
+            assert (
+                max(clocks)
+                <= {
+                    "bridge": 2.001,
+                    "motion": 5.001,
+                    "lio": 12.001,
+                    "dynamic": 12.001,
+                    "navigation": 40.001,
+                    "posture": 24.001,
+                    "tunnel_physics": 36.001,
+                    "tunnel": 36.001,
+                    "rmuc_navigation": 64.001,
+                    "rmuc_tunnel": 180.001,
+                    "lifecycle": 75.001,
+                    "rmuc_lifecycle": 180.001,
+                    "axes": 24.001,
+                    "frames": 29.001,
+                    "missing_joints": 12.001,
+                    "missing_lio": 12.001,
+                }[args.scenario]
+            )
+            assert poses[-1].header.frame_id == "sim_world"
+            assert poses[-1].child_frame_id == "base_link"
+            if args.scenario not in (
+                "dynamic",
+                "navigation",
+                "tunnel_physics",
+                "tunnel",
+                "rmuc_navigation",
+                "rmuc_tunnel",
+                "lifecycle",
+                "rmuc_lifecycle",
+                "axes",
+                "frames",
+            ):
+                assert abs(poses[-1].pose.pose.position.x) < 0.1
+            if args.scenario == "motion":
+                assert (
+                    poses[-1].pose.pose.position.y > 0.5
+                ), "body +X must follow spawn yaw"
+                velocity = poses[-1].twist.twist.linear
+                assert (
+                    abs(velocity.x) < 0.05 and abs(velocity.y) < 0.05
+                ), "timeout must brake"
+                assert max(p.twist.twist.linear.x for p in poses) > 0.3
+            if args.scenario in ("navigation", "rmuc_navigation"):
+                assert (
+                    goal_result is not None and goal_result.done()
+                ), "goal did not finish"
+                assert goal_result.result().status == 4, str(goal_result.result())
+                p = poses[-1].pose.pose.position
+                v = poses[-1].twist.twist.linear
+                goal = target_xy
+                error = ((p.x - goal[0]) ** 2 + (p.y - goal[1]) ** 2) ** 0.5
+                print("Navigation truth:", p, "error:", error, flush=True)
+                assert error <= 0.3 and (v.x * v.x + v.y * v.y) ** 0.5 <= 0.3
+            if args.scenario == "posture":
+                (Path(out) / "posture.json").write_text(json.dumps(statuses))
+                assert any(
+                    s.get("ready") and s["target"] == "normal" and s["sim_time_s"] < 7
+                    for s in statuses
+                ), "normal posture did not settle"
+                assert any(
+                    s.get("ready") and s["target"] == "folded" and s["sim_time_s"] < 16
+                    for s in statuses
+                ), "folded posture did not settle"
+                assert (
+                    statuses[-1]["target"] == "normal" and statuses[-1]["ready"]
+                ), "normal restore did not settle"
+            if args.scenario == "tunnel_physics":
+                blocked = [
+                    p.pose.pose.position.x for p in poses if 8 < p.header.stamp.sec < 12
+                ]
+                assert max(blocked) < 1.0, "unfolded mechanism passed through roof"
+                assert (
+                    poses[-1].pose.pose.position.x > 2.5
+                ), "folded mechanism did not clear roof"
+                assert any(
+                    t > 4 and t < 12 and n > 0 for t, n in contacts
+                ), "no measured roof contact"
+                assert any(s.get("ready") and s["target"] == "folded" for s in statuses)
+            if args.scenario in (
+                "tunnel",
+                "lifecycle",
+                "rmuc_tunnel",
+                "rmuc_lifecycle",
+            ):
+                assert (
+                    goal_result is not None
+                    and goal_result.done()
+                    and goal_result.result().status == 4
+                ), "tunnel goal failed"
+                goal = target_xy
+                assert (
+                    (poses[-1].pose.pose.position.x - goal[0]) ** 2
+                    + (poses[-1].pose.pose.position.y - goal[1]) ** 2
+                ) ** 0.5 < 0.3
+                assert statuses[-1].get("ready") and statuses[-1]["target"] == "normal"
+                if lifecycle:
+                    assert reset_seen and resumed
+                    assert (
+                        json.loads((Path(out) / "lifecycle.json").read_text())["epochs"]
+                        == 2
+                    )
+            if args.scenario in ("lio", "dynamic"):
+                print(
+                    "Sensor samples:",
+                    len(clouds),
+                    len(imus),
+                    len(yaws),
+                    "LIO:",
+                    len(estimates),
+                    flush=True,
+                )
+                assert len(clouds) >= 40 and len(imus) >= 4000 and len(yaws) >= 4000
+                assert (
+                    len(estimates) > 50
+                ), "real Point-LIO must produce chassis odometry"
+                assert all(m["valid"] and m["ordered"] for m in clouds)
+                assert max(m["max_offset"] for m in clouds) == 90000000
+                assert abs(imus[-1].linear_acceleration.z - 9.81) < 0.5
+                observed = {
+                    "first": [
+                        estimates[0].pose.pose.position.x,
+                        estimates[0].pose.pose.position.y,
+                        estimates[0].pose.pose.position.z,
+                    ],
+                    "last": [
+                        estimates[-1].pose.pose.position.x,
+                        estimates[-1].pose.pose.position.y,
+                        estimates[-1].pose.pose.position.z,
+                    ],
+                }
+                (Path(out) / "observed.json").write_text(json.dumps(observed, indent=2))
+                print(observed, flush=True)
+                if args.scenario == "lio":
+                    assert (
+                        abs(
+                            estimates[-1].pose.pose.position.x
+                            - estimates[0].pose.pose.position.x
+                        )
+                        < 0.1
+                    )
+                else:
+                    origin = estimates[0].pose.pose.position
+                    end = estimates[-1].pose.pose.position
+                    truth = poses[-1].pose.pose.position
+                    error = (
+                        (end.x - origin.x - truth.x) ** 2
+                        + (end.y - origin.y - truth.y) ** 2
+                    ) ** 0.5
+                    print("Dynamic aligned position error:", error, flush=True)
+                    assert error < 0.2
+            if args.scenario in ("missing_joints", "missing_lio"):
+                assert (
+                    not navigator.server_is_ready()
+                ), "readiness started navigation with a missing input"
+                assert (
+                    "Simulation ready; Nav2 lifecycle is active"
+                    not in (Path(out) / "test.log").read_text()
+                )
+            if args.scenario == "axes":
+                for start, end, x, y, w in vectors[:-1]:
+                    samples = [
+                        p
+                        for p in poses
+                        if start + 1
+                        < p.header.stamp.sec + p.header.stamp.nanosec * 1e-9
+                        < end
+                    ]
+                    assert samples, (start, end)
+                    vx = sum(p.twist.twist.linear.x for p in samples) / len(samples)
+                    vy = sum(p.twist.twist.linear.y for p in samples) / len(samples)
+                    wz = sum(p.twist.twist.angular.z for p in samples) / len(samples)
+                    assert (vx * x + vy * y) > 0.02 if x or y else wz > 0.2, (
+                        start,
+                        vx,
+                        vy,
+                        wz,
+                    )
+                assert (
+                    max(
+                        abs(p.twist.twist.angular.z)
+                        for p in poses
+                        if p.header.stamp.sec > 20
+                    )
+                    > 1.0
+                ), "rotor policy was not selected"
+            if args.scenario == "frames":
+                samples = [p for p in poses if 25 < p.header.stamp.sec < 27]
+                assert samples and len(estimates) > 100
+                first, last = (
+                    samples[0].pose.pose.position,
+                    samples[-1].pose.pose.position,
+                )
+                along = (last.x - first.x) * math.cos(0.4) + (
+                    last.y - first.y
+                ) * math.sin(0.4)
+                across = -(last.x - first.x) * math.sin(0.4) + (
+                    last.y - first.y
+                ) * math.cos(0.4)
+                assert along > 0.1 and abs(across) < 0.15, (
+                    "camera_init direction during rotor",
+                    along,
+                    across,
+                )
+            if estimates:
+                import yaml
+
+                contract = yaml.safe_load(
+                    (Path(out) / "sensor-contract.yaml").read_text()
+                )
+                times = [
+                    p.header.stamp.sec + p.header.stamp.nanosec * 1e-9 for p in poses
+                ]
+                errors = []
+                yaw = contract["origin_yaw"]
+                origin = contract["origin_xyz"]
+                for e in estimates:
+                    t = e.header.stamp.sec + e.header.stamp.nanosec * 1e-9
+                    if lifecycle:
+                        continue
+                    k = bisect.bisect_left(times, t)
+                    if k == len(poses):
+                        continue
+                    if abs(times[k] - t) > 0.02:
+                        continue
+                    p = e.pose.pose.position
+                    truth = poses[k].pose.pose.position
+                    wx = origin[0] + math.cos(yaw) * p.x - math.sin(yaw) * p.y
+                    wy = origin[1] + math.sin(yaw) * p.x + math.cos(yaw) * p.y
+                    errors.append(math.hypot(wx - truth.x, wy - truth.y))
+                if errors:
+                    metrics = {
+                        "samples": len(errors),
+                        "xy_max_m": max(errors),
+                        "xy_final_m": errors[-1],
+                    }
+                    (Path(out) / "localization-error.json").write_text(
+                        json.dumps(metrics, indent=2)
+                    )
+                    print("Aligned localization:", metrics, flush=True)
+                assert transforms.get(
+                    ("camera_init", "base_link")
+                ), "missing physical chassis TF"
+                assert {
+                    parent for parent, child in transforms if child == "base_link"
+                } == {"camera_init"}, "conflicting physical chassis parents"
+            audit = json.loads((Path(out) / "audit-result.json").read_text())
+            assert audit["unchanged"], audit
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                rclpy.spin_once(node, timeout_sec=0.05)
+                if not node.get_publishers_info_by_topic("/clock"):
+                    break
+            assert not node.get_publishers_info_by_topic(
+                "/clock"
+            ), "clock publisher leaked"
+            (Path(out) / "validated.json").write_text(
+                json.dumps({"scenario": args.scenario, "passed": True}, indent=2)
+                + "\n"
+            )
+            print(
+                f"{args.scenario} run {run + 1}: {len(clocks)} clock samples, audit unchanged"
+            )
+    finally:
+        if process is not None and process.poll() is None:
+            process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -93,6 +93,7 @@
           <site name="big_yaw_imu" pos="0 0 0.06" size="0.005" rgba="0.20 0.85 0.95 0.0" />
           <body name="MID360" pos="0.08480694 -0.18320106 0.12005212">
             <inertial pos="-0.0104577 0.00000355 -0.01386497" mass="0.265" fullinertia="0.00013292 0.00012375 0.0001327 1.9e-7 -5.3e-7 0" />
+            <site name="mid360_site" pos="0 0 0" size="0.005" rgba="0.1 0.95 0.75 1" />
             <geom name="MID360_visual" type="mesh" mesh="mesh_MID360" material="mat_MID360" contype="0" conaffinity="0" group="0" />
           </body>
           <body name="yaw_link1" pos="0.05782073 0 0.059">
@@ -142,6 +143,9 @@
     <motor name="motor_pitch" joint="yaw_joint5" ctrllimited="true" ctrlrange="-10.0 10.0" />
   </actuator>
   <sensor>
+    <accelerometer name="lidar_accelerometer" site="mid360_site" />
+    <gyro name="lidar_gyroscope" site="mid360_site" />
+    <framequat name="lidar_orientation" objtype="site" objname="mid360_site" />
     <framequat name="big_yaw_imu_quat" objtype="site" objname="big_yaw_imu" />
     <gyro name="big_yaw_imu_gyro" site="big_yaw_imu" />
     <framequat name="gimbal_imu_quat" objtype="site" objname="gimbal_imu" />
