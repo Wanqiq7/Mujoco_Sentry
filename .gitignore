@@ -41,10 +41,14 @@ CMakeUserPresets.json
 MUJOCO_LOG.TXT
 *.run.txt
 
-# Local caches, inspection data and temporary firmware baseline checkout.
+# Local caches, inspection data, workflow tickets and historical diagnostics.
 /.cache/
 /.inspect/
-/.scratch/firmware-baseline/
+/.scratch/
+/diagnostics/
+/docs/
+/licenses/
+/validation/
 __pycache__/
 *.py[cod]
 /.venv/
