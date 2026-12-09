@@ -2,7 +2,7 @@
 
 日期：2026-12-09。
 
-用户目标：将当前基于 Python 脚本的 MuJoCo 仿真工程用 C++ 全面改写。设计分支已讨论完毕；本文记录已确认决定及完整实施方案，当前等待用户确认整体共同理解。尚未开始迁移实现。
+用户目标：将当前基于 Python 脚本的 MuJoCo 仿真工程用 C++ 全面改写。设计分支与工单已确认；用户已调用 implement 技能，当前正按本方案实施。验收证据见 validation/。
 
 ## 已核对的工程事实
 
@@ -16,7 +16,7 @@
 | 模型生成 | `build_mjcf.py`：由外部 CAD URDF/STL 生成 MJCF，保留惯性与装配关系，支持原始与简化网格。 |
 | 验证 | `test_*.py`、`diagnostics/slope_drift.py`：规划/控制一致性、动力学、坡面漂移、真实窗口输入、布局与持续运行。 |
 
-当前目录不是 Git 仓库，未发现适用的 AGENTS.md 或 CMake 构建配置。README 记录的运行基线是 MuJoCo 4.1.0 / Python 3.12；本轮未重新运行回归，文档中的历史 PASS 不代表本轮验证结果。
+访谈开始时目录不是 Git 仓库，未发现适用的 AGENTS.md 或 CMake 构建配置；实施阶段已建立仓库、工单入口和原生构建。README 记录的运行基线是 MuJoCo 4.1.0 / Python 3.12；该句描述访谈开始时的状态；实施中的实际基线和原生结果见 validation/。
 
 当前工程依赖目录外的 CAD 资源与固件 `sentry.yaml`，路径见 `build_mjcf.py` 与 `patrol_controller.py`。大 Yaw 与 Pitch 存在仿真整定参数，不能把“直接使用固件代码”视为天然行为等价。
 
@@ -113,4 +113,4 @@ MuJoCo 本机已有独立 C SDK `/home/wanqiq/.local/opt/mujoco-4.1.0`，无需�
 
 领域术语一经澄清，即更新 `CONTEXT.md`。满足难以逆转、存在真实取舍且后续读者需要理解原因的架构决定，在确认时写入 `docs/adr/`；第一轮方向已记录于 `docs/adr/0001-shared-control-with-cad-simulation.md`。
 
-所有已展开分支已记录。最终整体确认明确包含 Q11 的真实 Gimbal/Omni 直接接入、必要固件修改与回归、先验收后删除 Python 的顺序。用户确认整体共同理解后开始迁移实现。
+所有已展开分支已记录。最终整体确认明确包含 Q11 的真实 Gimbal/Omni 直接接入、必要固件修改与回归、先验收后删除 Python 的顺序。用户已确认并授权实施；完成状态以工单验收证据为准。

@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 /renders/
 /validation/generated/
+
+/.scratch/firmware-baseline/
+
+/MUJOCO_LOG.TXT

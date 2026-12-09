@@ -1,4 +1,6 @@
-# 坡面下滑诊断
+# 历史坡面下滑诊断与原生入口
+
+以下诊断数据为迁移前的历史基线；当前 C++ 验收结果见 `validation/acceptance.md`。旧 Python 入口已由下面的原生命令替代。
 
 用户观察到小陀螺状态约 13° 倾角时持续下滑。当前交互场景主坡配置仍为 12°，实际底盘倾角会随接触变形与运动偏离该值。诊断额外使用真正 13° 的解析接触面进行复现；不修改场景文件。
 
@@ -17,10 +19,9 @@
 
 复现：
 
-```bash
-cd /home/wanqiq/Mujoco
-/home/wanqiq/.local/bin/mujoco-python diagnostics/slope_drift.py --check
-/home/wanqiq/.local/bin/mujoco-python diagnostics/slope_drift.py --contact-dt 0.0001 --check
+```sh
+./build/sentry-sim --headless --duration 10 --slope-angle 13 --chassis-spin -6 --check
+./build/sentry-sim --headless --duration 10 --slope-angle 13 --variable-rotor --rotor-seed 1 --contact-step .00005 --check
 ```
 
 ## 已应用修复

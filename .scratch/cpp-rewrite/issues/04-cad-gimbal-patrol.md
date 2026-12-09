@@ -6,10 +6,14 @@
 
 **Status:** ready-for-agent
 
-- [ ] 加载随附模型和独立仿真配置；云台物理及控制器物理参数来自 CAD，控制增益、周期与执行器限制保留既有数值。
-- [ ] 真实模块完成世界系等速双 Yaw 巡逻、Pitch 圆角三角波、重力补偿和展开机构保持，验证参考初始化与重新进入行为。
-- [ ] 共享模块以显式配置保留巡逻耦合前馈、Pitch 差分加速度裁剪和机械限位开关；固件默认值保持原行为。
-- [ ] 动力学与理想参考回放均可运行；对应命令行选项和云台 CSV 列保持兼容，诊断通过公开只读接口获取。
-- [ ] CTest 覆盖规划不变量、Pitch 关键相位、力矩/限位与坐标转换；输出 CAD 参数纠正和 float 算术造成的差异。
-- [ ] 本工单涉及的固件权威源、模块交付及相关宿主回归/固件生成构建一起验证，不只修改生成检出。
+- [x] 加载随附模型和独立仿真配置；云台物理及控制器物理参数来自 CAD，控制增益、周期与执行器限制保留既有数值。
+- [x] 真实模块完成世界系等速双 Yaw 巡逻、Pitch 圆角三角波、重力补偿和展开机构保持，验证参考初始化与重新进入行为。
+- [x] 共享模块以显式配置保留巡逻耦合前馈、Pitch 差分加速度裁剪和机械限位开关；固件默认值保持原行为。
+- [x] 动力学与理想参考回放均可运行；对应命令行选项和云台 CSV 列保持兼容，诊断通过公开只读接口获取。
+- [x] CTest 覆盖规划不变量、Pitch 关键相位、力矩/限位与坐标转换；输出 CAD 参数纠正和 float 算术造成的差异。
+- [x] 本工单涉及的固件权威源、模块交付及相关宿主回归/固件生成构建一起验证，不只修改生成检出。
 
+
+## Completion evidence
+
+Implemented in the native C++ chain. See [acceptance report](../../../validation/acceptance.md), `validation/native-tests.log`, `validation/gui-test.log`, `validation/relocated-desktop-benchmark.log` and the firmware package/build logs. Firmware host runs report 116/119 passes; the same three failures reproduce on the baseline and are documented as pre-existing exceptions, not passes. The final clean rebuild and post-deletion smoke run are verified before delivery.

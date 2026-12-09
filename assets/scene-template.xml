@@ -1,0 +1,161 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="sentry_real_patrol">
+  <compiler angle="radian" inertiafromgeom="false" autolimits="true" />
+  <option timestep="0.0005" gravity="0 0 -9.81" integrator="RK4" iterations="80" tolerance="1e-9" />
+  <size njmax="200" nconmax="100" />
+  <visual>
+    <global azimuth="140" elevation="-26" offwidth="1920" offheight="1080" />
+    <scale forcewidth="0.04" framewidth="0.015" framelength="0.22" />
+    <headlight diffuse="0.55 0.58 0.62" ambient="0.32 0.34 0.36" specular="0.25 0.25 0.25" />
+    <rgba haze="0.11 0.14 0.17 1" />
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.14 0.18 0.23" rgb2="0.06 0.08 0.11" width="512" height="512" />
+    <texture name="tex_floor" type="2d" builtin="checker" rgb1="0.16 0.19 0.22" rgb2="0.21 0.25 0.29" mark="edge" markrgb="0.30 0.36 0.42" width="512" height="512" />
+    <material name="mat_floor" texture="tex_floor" texrepeat="20 20" texuniform="true" reflectance="0.08" specular="0.15" shininess="0.2" />
+    <material name="mat_turntable" rgba="0.22 0.26 0.30 0.55" />
+    <material name="mat_front_arrow" rgba="0.25 0.85 0.55 0.95" />
+    <material name="mat_360_base" rgba="0.27 0.31 0.34 1" specular="0.35" shininess="0.45" reflectance="0.05" />
+    <material name="mat_RF_Wheel" rgba="0.15 0.17 0.19 1" specular="0.20" shininess="0.25" reflectance="0.0" />
+    <material name="mat_LF_Wheel" rgba="0.15 0.17 0.19 1" specular="0.20" shininess="0.25" reflectance="0.0" />
+    <material name="mat_LB_Wheel" rgba="0.15 0.17 0.19 1" specular="0.20" shininess="0.25" reflectance="0.0" />
+    <material name="mat_RB_Wheel" rgba="0.15 0.17 0.19 1" specular="0.20" shininess="0.25" reflectance="0.0" />
+    <material name="mat_yaw_base" rgba="0.18 0.44 0.54 1" specular="0.40" shininess="0.5" reflectance="0.06" />
+    <material name="mat_yaw_link1" rgba="0.84 0.46 0.16 1" specular="0.42" shininess="0.5" reflectance="0.06" />
+    <material name="mat_big_pitch" rgba="0.68 0.73 0.76 1" specular="0.45" shininess="0.55" reflectance="0.08" />
+    <material name="mat_yaw_link3" rgba="0.68 0.73 0.76 1" specular="0.45" shininess="0.55" reflectance="0.08" />
+    <material name="mat_yaw_link4" rgba="0.80 0.40 0.14 1" specular="0.42" shininess="0.5" reflectance="0.06" />
+    <material name="mat_small_pitch" rgba="0.88 0.68 0.20 1" specular="0.48" shininess="0.6" reflectance="0.1" />
+    <material name="mat_MID360" rgba="0.18 0.21 0.24 1" specular="0.55" shininess="0.7" reflectance="0.12" />
+    <mesh name="mesh_360_base" file="cad/meshes/360_meshes_base_collision.stl" />
+    <mesh name="mesh_RF_Wheel" file="cad/meshes/360_meshes_link1_collision.stl" />
+    <mesh name="mesh_LF_Wheel" file="cad/meshes/360_meshes_link2_collision.stl" />
+    <mesh name="mesh_LB_Wheel" file="cad/meshes/360_meshes_link3_collision.stl" />
+    <mesh name="mesh_RB_Wheel" file="cad/meshes/360_meshes_link4_collision.stl" />
+    <mesh name="mesh_yaw_base" file="cad/meshes/folding/yaw_meshes_base_visual.stl" />
+    <mesh name="mesh_yaw_link1" file="cad/meshes/folding/yaw_meshes_link1_visual.stl" />
+    <mesh name="mesh_big_pitch" file="cad/meshes/yaw_meshes_link2_visual.stl" />
+    <mesh name="mesh_yaw_link3" file="cad/meshes/yaw_meshes_link3_visual.stl" />
+    <mesh name="mesh_yaw_link4" file="cad/meshes/folding/yaw_meshes_link4_visual.stl" />
+    <mesh name="mesh_small_pitch" file="cad/meshes/folding/yaw_meshes_link5_visual.stl" />
+    <mesh name="mesh_MID360" file="cad/meshes/folding/yaw_meshes_link6_visual.stl" />
+    <mesh name="ramp_gentle" vertex="1.5 -1.5 -0.035 1.5 -1.5 0.0 3.5 -1.5 -0.035 3.5 -1.5 0.10481555856608242 1.5 1.5 -0.035 1.5 1.5 0.0 3.5 1.5 -0.035 3.5 1.5 0.10481555856608242" />
+    <mesh name="ramp_main" vertex="3.5 -1.5 -0.035 3.5 -1.5 0.10481555856608242 6.5 -1.5 -0.035 6.5 -1.5 0.7424852435761488 3.5 1.5 -0.035 3.5 1.5 0.10481555856608242 6.5 1.5 -0.035 6.5 1.5 0.7424852435761488" />
+    <mesh name="ramp_platform" vertex="6.5 -1.5 -0.035 6.5 -1.5 0.7424852435761488 8.5 -1.5 -0.035 8.5 -1.5 0.7424852435761488 6.5 1.5 -0.035 6.5 1.5 0.7424852435761488 8.5 1.5 -0.035 8.5 1.5 0.7424852435761488" />
+  </asset>
+  <worldbody>
+    <light name="key_light" pos="1.6 1.2 2.8" dir="-0.45 -0.35 -0.82" diffuse="0.88 0.88 0.86" specular="0.35 0.35 0.35" castshadow="true" />
+    <light name="fill_light" pos="-1.8 -1.4 2.0" dir="0.55 0.45 -0.70" diffuse="0.40 0.46 0.52" specular="0.10 0.10 0.10" castshadow="false" />
+    <geom name="floor" type="plane" pos="0 0 0" size="20 20 0.05" material="mat_floor" contype="0" conaffinity="0" />
+    <geom name="ramp_gentle" type="mesh" mesh="ramp_gentle" rgba="0.28 0.42 0.47 1" contype="0" conaffinity="0" />
+    <site name="ramp_gentle_label" type="sphere" pos="2.5 1.5 0.08240777928304122" size=".015" rgba="0.9 0.85 0.5 1" />
+    <geom name="ramp_main" type="mesh" mesh="ramp_main" rgba="0.42 0.45 0.28 1" contype="0" conaffinity="0" />
+    <site name="ramp_main_label" type="sphere" pos="5.0 1.5 0.45365040107111554" size=".015" rgba="0.9 0.85 0.5 1" />
+    <geom name="ramp_platform" type="mesh" mesh="ramp_platform" rgba="0.32 0.40 0.35 1" contype="0" conaffinity="0" />
+    <site name="ramp_platform_label" type="sphere" pos="7.5 1.5 0.7724852435761488" size=".015" rgba="0.9 0.85 0.5 1" />
+    <geom name="world_x_axis" type="capsule" fromto="0.45 0 0.002 1.05 0 0.002" size="0.006" rgba="0.90 0.30 0.30 0.85" contype="0" conaffinity="0" />
+    <geom name="world_y_axis" type="capsule" fromto="0 0.45 0.002 0 1.05 0.002" size="0.006" rgba="0.28 0.82 0.45 0.85" contype="0" conaffinity="0" />
+    <camera name="iso" pos="1.05 -0.95 0.85" xyaxes="0.67 0.74 0.00 -0.34 0.31 0.89" />
+    <camera name="top" pos="0.0 0.0 2.05" xyaxes="0.0 -1.0 0.0 1.0 0.0 0.0" />
+    <camera name="side" pos="0.05 -1.15 0.30" xyaxes="1.0 0.0 0.0 0.0 0.05 1.0" />
+    <body name="chassis_turntable" pos="0 0 0.037">
+      <inertial pos="0 0 0" mass="0" diaginertia="0 0 0" />
+      <freejoint name="chassis_free" />
+      <geom name="chassis_front_indicator" type="capsule" fromto="0.33 0 -0.025 0.46 0 -0.025" size="0.007" material="mat_front_arrow" contype="0" conaffinity="0" />
+      <site name="chassis_imu" pos="0 0 0.04" size="0.005" rgba="0.25 0.85 0.55 0.0" />
+      <body name="360_base" pos="0 0 0" euler="0 0 -0.7853981633974483">
+        <inertial pos="0.00471251 0.00448907 0.0403835" mass="8.39349874" fullinertia="0.19575276 0.195831 0.37628379 -0.01328487 0.00018284 0.0007054" />
+        <geom name="360_base_visual" type="mesh" mesh="mesh_360_base" material="mat_360_base" contype="0" conaffinity="0" group="0" />
+        <body name="RF_Wheel" pos="0.24189809 0 0.02703763">
+          <inertial pos="-0.00472665 0.00273145 0.00193816" mass="0.4222628" fullinertia="0.00116952 0.00087175 0.00133275 0.00007664 0.00006353 -0.00008215" />
+          <joint name="360_joint1" type="hinge" axis="1 0 0" limited="false" damping="0.02" />
+          <geom name="RF_Wheel_visual" type="mesh" mesh="mesh_RF_Wheel" material="mat_RF_Wheel" contype="0" conaffinity="0" group="0" />
+        </body>
+        <body name="LF_Wheel" pos="0 0.24189809 0.02703763">
+          <inertial pos="-0.00273145 -0.00472665 0.00193816" mass="0.4222628" fullinertia="0.00087175 0.00116952 0.00133275 -0.00007664 0.00008215 0.00006353" />
+          <joint name="360_joint2" type="hinge" axis="0 1 0" limited="false" damping="0.02" />
+          <geom name="LF_Wheel_visual" type="mesh" mesh="mesh_LF_Wheel" material="mat_LF_Wheel" contype="0" conaffinity="0" group="0" />
+        </body>
+        <body name="LB_Wheel" pos="-0.24189809 0 0.02703763">
+          <inertial pos="0.00472665 -0.00273145 0.00193816" mass="0.4222628" fullinertia="0.00116952 0.00087175 0.00133275 0.00007664 -0.00006353 0.00008215" />
+          <joint name="360_joint3" type="hinge" axis="-1 0 0" limited="false" damping="0.02" />
+          <geom name="LB_Wheel_visual" type="mesh" mesh="mesh_LB_Wheel" material="mat_LB_Wheel" contype="0" conaffinity="0" group="0" />
+        </body>
+        <body name="RB_Wheel" pos="0 -0.24189809 0.02703763">
+          <inertial pos="0.00273145 0.00472665 0.00193816" mass="0.4222628" fullinertia="0.00087175 0.00116952 0.00133275 -0.00007664 -0.00008215 -0.00006353" />
+          <joint name="360_joint4" type="hinge" axis="0 -1 0" limited="false" damping="0.02" />
+          <geom name="RB_Wheel_visual" type="mesh" mesh="mesh_RB_Wheel" material="mat_RB_Wheel" contype="0" conaffinity="0" group="0" />
+        </body>
+        <body name="yaw_base" pos="0 0 0.055">
+          <inertial pos="-0.05506512 0.00532363 0.06918359" mass="4.92954784" fullinertia="0.07336807 0.05596166 0.10833259 -0.0049971 0.01072877 0.0003355" />
+          <joint name="360_ref_ref1_frame" type="hinge" axis="0 0 1" limited="false" damping="0.02" armature="0.002" />
+          <geom name="yaw_base_visual" type="mesh" mesh="mesh_yaw_base" material="mat_yaw_base" contype="0" conaffinity="0" group="0" />
+          <site name="big_yaw_imu" pos="0 0 0.06" size="0.005" rgba="0.20 0.85 0.95 0.0" />
+          <body name="MID360" pos="0.08480694 -0.18320106 0.12005212">
+            <inertial pos="-0.0104577 0.00000355 -0.01386497" mass="0.265" fullinertia="0.00013292 0.00012375 0.0001327 1.9e-7 -5.3e-7 0" />
+            <geom name="MID360_visual" type="mesh" mesh="mesh_MID360" material="mat_MID360" contype="0" conaffinity="0" group="0" />
+          </body>
+          <body name="yaw_link1" pos="0.05782073 0 0.059">
+            <inertial pos="-0.02361785 -0.00587821 0.03215092" mass="0.60484476" fullinertia="0.00056153 0.00073894 0.00086558 -0.00007568 0.00017397 0.00003701" />
+            <joint name="yaw_joint1" type="hinge" axis="0 0 1" limited="true" range="-0.73303829 0.73303829" damping="0.005" armature="0.001" />
+            <geom name="yaw_link1_visual" type="mesh" mesh="mesh_yaw_link1" material="mat_yaw_link1" contype="0" conaffinity="0" group="0" />
+            <body name="big_pitch" pos="-0.046 -0.035 0.044">
+              <inertial pos="0.01057953 -0.00209537 0.00649764" mass="0.00986746" fullinertia="0.00000135 0.00000389 0.00000258 3e-8 -0.00000121 2e-8" />
+              <joint name="yaw_joint2" type="hinge" axis="0 1 0" limited="true" range="-1.65 0.05" damping="0.05" armature="0.005" />
+              <geom name="big_pitch_visual" type="mesh" mesh="mesh_big_pitch" material="mat_big_pitch" contype="0" conaffinity="0" group="0" />
+              <body name="yaw_link3" pos="0.03749327 -0.004 0.02302727">
+                <inertial pos="0.02511369 -0.00586268 -0.00600717" mass="0.0027322" fullinertia="8e-8 7.6e-7 7e-7 2e-8 1.6e-7 0" />
+                <joint name="yaw_joint3" type="hinge" axis="0 -1 0" limited="false" damping="0.001" />
+                <geom name="yaw_link3_visual" type="mesh" mesh="mesh_yaw_link3" material="mat_yaw_link3" contype="0" conaffinity="0" group="0" />
+              </body>
+            </body>
+            <body name="yaw_link4" pos="0 -0.05 0.033">
+              <inertial pos="0.08492876 0.01867369 0.00002868" mass="0.59704095" fullinertia="0.00217949 0.00120999 0.00325397 0.00070211 -0.00000129 0.00000116" />
+              <joint name="yaw_joint4" type="hinge" axis="0 1 0" limited="false" damping="0.002" />
+              <geom name="yaw_link4_visual" type="mesh" mesh="mesh_yaw_link4" material="mat_yaw_link4" contype="0" conaffinity="0" group="0" />
+              <body name="small_pitch" pos="0.115 0.008 0">
+                <inertial pos="0.08009154 0.0426316 0.00401874" mass="1.24553046" fullinertia="0.00195189 0.00708011 0.0084614 -0.00050681 -0.00027714 0.00002124" />
+                <joint name="yaw_joint5" type="hinge" axis="0 1 0" limited="true" range="-0.05 2.25" damping="0.01" armature="0.001" />
+                <geom name="small_pitch_visual" type="mesh" mesh="mesh_small_pitch" material="mat_small_pitch" contype="0" conaffinity="0" group="0" />
+                <site name="gimbal_imu" pos="0.03 0.042 0.0" size="0.005" rgba="0.98 0.80 0.20 0.0" />
+                <site name="boresight_origin" pos="0.05 0.042 0.008" size="0.004" rgba="1.0 0.45 0.15 0.0" />
+                <site name="muzzle_tip" pos="0.228 0.042 0.008" size="0.0045" rgba="1.0 0.30 0.18 0.95" />
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <equality>
+    <joint name="mimic_yaw_joint3" joint1="yaw_joint3" joint2="yaw_joint2" polycoef="0 1 0 0 0" solref="0.002 1" solimp="0.99 0.999 0.001" />
+    <joint name="mimic_yaw_joint4" joint1="yaw_joint4" joint2="yaw_joint2" polycoef="0 1 0 0 0" solref="0.002 1" solimp="0.99 0.999 0.001" />
+  </equality>
+  <actuator>
+    <motor name="wheel_torque_1" joint="360_joint1" ctrllimited="true" ctrlrange="-4.93 4.93" />
+    <motor name="wheel_torque_2" joint="360_joint2" ctrllimited="true" ctrlrange="-4.93 4.93" />
+    <motor name="wheel_torque_3" joint="360_joint3" ctrllimited="true" ctrlrange="-4.93 4.93" />
+    <motor name="wheel_torque_4" joint="360_joint4" ctrllimited="true" ctrlrange="-4.93 4.93" />
+    <motor name="motor_big_yaw" joint="360_ref_ref1_frame" ctrllimited="true" ctrlrange="-12.0 12.0" />
+    <motor name="motor_small_yaw" joint="yaw_joint1" ctrllimited="true" ctrlrange="-2.223 2.223" />
+    <motor name="motor_fold" joint="yaw_joint2" ctrllimited="true" ctrlrange="-15.0 15.0" />
+    <motor name="motor_pitch" joint="yaw_joint5" ctrllimited="true" ctrlrange="-10.0 10.0" />
+  </actuator>
+  <sensor>
+    <framequat name="big_yaw_imu_quat" objtype="site" objname="big_yaw_imu" />
+    <gyro name="big_yaw_imu_gyro" site="big_yaw_imu" />
+    <framequat name="gimbal_imu_quat" objtype="site" objname="gimbal_imu" />
+    <gyro name="gimbal_imu_gyro" site="gimbal_imu" />
+    <jointpos name="enc_big_yaw_pos" joint="360_ref_ref1_frame" />
+    <jointvel name="enc_big_yaw_vel" joint="360_ref_ref1_frame" />
+    <jointpos name="enc_small_yaw_pos" joint="yaw_joint1" />
+    <jointvel name="enc_small_yaw_vel" joint="yaw_joint1" />
+    <jointpos name="enc_fold_pos" joint="yaw_joint2" />
+    <jointvel name="enc_fold_vel" joint="yaw_joint2" />
+    <jointpos name="enc_pitch_pos" joint="yaw_joint5" />
+    <jointvel name="enc_pitch_vel" joint="yaw_joint5" />
+  </sensor>
+  <keyframe>
+    <key name="normal_unfolded" qpos="0 0 0.037 1 0 0 0 0 0 0 0 0.7853981634 0 -1.6 -1.6 -1.6 1.6" />
+  </keyframe>
+</mujoco>
