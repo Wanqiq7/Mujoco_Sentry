@@ -178,7 +178,7 @@ def run_epoch(args, simulation_args, output, control):
     # Keep application defaults ahead of an optional trailing --ros-args block.
     command = [
         str(binary),
-        "--headless",
+        *([] if args.gui else ["--headless"]),
         "--duration",
         "3600",
         "--fold-kp",
@@ -200,7 +200,7 @@ def run_epoch(args, simulation_args, output, control):
             "world": args.world,
         },
     )
-    stack = gimbal = None
+    stack = gimbal = rviz = None
     born = time.time_ns()
     child = subprocess.Popen(command, cwd=output, start_new_session=True)
     control["child"] = child
@@ -220,6 +220,10 @@ def run_epoch(args, simulation_args, output, control):
             cwd=output,
             start_new_session=True,
         )
+        if args.rviz:
+            from .visualization import start_rviz
+
+            rviz = start_rviz(output)
         if args.phase != "bridge":
             from .stack import start_stack
 
@@ -240,6 +244,7 @@ def run_epoch(args, simulation_args, output, control):
             time.sleep(0.05)
         return child.returncode
     finally:
+        stop_process(rviz)
         stop_process(stack)
         stop_process(gimbal)
         stop_process(child, signal.SIGTERM)
@@ -256,6 +261,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument(
+        "--gui", action="store_true", help="Show the live MuJoCo window"
+    )
+    parser.add_argument(
+        "--rviz", action="store_true", help="Open RViz with navigation displays"
+    )
+    parser.add_argument(
         "--phase", choices=("bridge", "lio", "navigation", "full"), default="bridge"
     )
     parser.add_argument(
@@ -263,6 +274,8 @@ def main():
     )
     args, simulation_args = parser.parse_known_args()
     try:
+        if (args.gui or args.rviz) and not os.environ.get("DISPLAY"):
+            raise RuntimeError("--gui/--rviz requires a desktop DISPLAY")
         args.output = args.output.resolve()
         if args.navigation_prefix:
             args.navigation_prefix = args.navigation_prefix.resolve()

@@ -34,9 +34,18 @@ required. `bin/sentry-sim` is the existing standalone entry; a ROS-free build us
 /path/to/sentry-install/bin/sentry-ros \
   --navigation-prefix /path/to/navigation/install \
   --output /path/to/run-output \
-  --phase full --world rmuc-2026 \
+  --phase full --world rmuc-2026 --gui --rviz \
   --lidar-backend warp --lidar-python /path/to/warp-venv/bin/python
 ```
+
+`--gui` displays the live ROS-owned MuJoCo session. Drag to orbit, right-drag to
+pan, and scroll to zoom. Space pauses or resumes the shared simulation clock,
+R restarts the complete session, V switches between following the robot and the
+whole field, and Esc or closing the MuJoCo window ends the session. Chassis
+commands still come from ROS. `--rviz` opens a matching navigation view with the
+map, Point-LIO cloud, chassis estimate, path and Nav2 goal tool. The launcher
+cleans up RViz with the session and recreates it on reset. Without `--gui`, the
+launcher retains its headless behavior. Both options require a desktop DISPLAY.
 
 `--navigation-workspace` can explicitly select the Git checkout to audit when
 an installation lives outside its checkout. `--preflight` performs dependency

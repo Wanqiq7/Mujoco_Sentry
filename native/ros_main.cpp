@@ -15,6 +15,7 @@
 #include "app.hpp"
 #include "model.hpp"
 #include "ros_sensors.hpp"
+#include "ros_view.hpp"
 
 namespace {
 builtin_interfaces::msg::Time stamp(double time) {
@@ -92,10 +93,19 @@ int main(int argc, char** argv) try {
       });
   sentry::Recorder recorder(options.csv);
   sentry::record_provenance(options);
+  std::unique_ptr<sentry::RosView> view;
+  if (!options.headless)
+    view = std::make_unique<sentry::RosView>(sim, options.width, options.height);
   started = std::chrono::steady_clock::now();
   pace_origin = started;
   for (int64_t tick = 0; rclcpp::ok() && tick < std::llround(options.duration * 1000);) {
     rclcpp::spin_some(node);
+    const bool was_paused = paused;
+    if (view && !view->update(paused, reset)) break;
+    if (paused != was_paused) {
+      pace_origin = std::chrono::steady_clock::now();
+      pace_time = sim.sample().time;
+    }
     if (reset) break;
     if (paused) {
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
