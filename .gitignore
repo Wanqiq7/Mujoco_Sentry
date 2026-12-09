@@ -46,6 +46,9 @@ MUJOCO_LOG.TXT
 /.inspect/
 /.scratch/
 /diagnostics/
+/docs/
+/licenses/
+/validation/
 __pycache__/
 *.py[cod]
 /.venv/
