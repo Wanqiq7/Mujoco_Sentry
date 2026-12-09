@@ -34,10 +34,10 @@ CMakeUserPresets.json
 *.profraw
 *.profdata
 
-# Local simulation outputs; keep reference CSVs, images and logs in validation/.
+# Local simulation outputs.
 /output/
 /renders/
-/validation/generated/
+/validation/
 MUJOCO_LOG.TXT
 *.run.txt
 
@@ -74,3 +74,25 @@ __pycache__/
 *~
 .DS_Store
 Thumbs.db
+
+# Documentation, local tests, examples and development workflows at any depth.
+*.md
+*.rst
+*.dox
+doc/
+docs/
+test/
+tests/
+failtest/
+bench/
+benchmark/
+examples/
+demos/
+.github/
+.gitlab/
+ci/
+# Preserve dependency licensing and source provenance used by the package.
+!LICENSE.md
+!COPYING.md
+!third_party/SOURCES.md
+!assets/cad/PROVENANCE.md
