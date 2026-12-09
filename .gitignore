@@ -49,6 +49,9 @@ MUJOCO_LOG.TXT
 /docs/
 /licenses/
 /validation/
+/AGENTS.md
+/CONTEXT.md
+/GLOSSARY.md
 __pycache__/
 *.py[cod]
 /.venv/
