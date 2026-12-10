@@ -96,7 +96,8 @@ motion uses the installed passage command and its single speed-policy path.
 
 ## Clock, measurements and coordinate ownership
 
-Control runs at 1 ms simulation intervals with 0.1 ms contact substeps. IMU and
+Control runs at 1 ms simulation intervals. Physics defaults to 0.1 ms contact
+substeps, or one step per control tick with `--contact-step 0.001`. IMU and
 actual big-yaw feedback are 1000 Hz; complete gimbal feedback is 200 Hz. Each
 10 Hz Livox frame has ten 2400-ray segments acquired 10 ms apart. All rays in a
 segment share its actual acquisition pose. Invalid returns are removed while
@@ -129,6 +130,19 @@ performance. Exact RMUC triangle contact and raycasting can run substantially
 below 1x. The native log records simulation seconds, wall seconds and achieved
 rate. The fixed rigid world geometry cache avoids recomputing invariant flex
 vertices; physical robot contacts and dynamics are still solved every substep.
+
+`--contact-step 0.001` selects a 1 ms physics step, matching the 1 kHz
+control/IMU tick, for faster desktop interaction. The user's manual startup
+script selects this setting. `--contact-step 0.0001` restores the finer contact
+step for comparison. Steps must divide the control tick exactly and cannot
+exceed 1 ms. The selected step is recorded in each run's provenance; previous
+0.1 ms contact acceptance results do not establish accuracy at 1 ms.
+The general defaults retain the 0.1 ms precision baseline. At 1 ms, the
+current contact model has failed the existing slope-rotor and lateral-motion
+accuracy checks. The complete RMUC desktop trial also showed stationary yaw
+oscillation that repeatedly interrupted the chassis-settle readiness condition.
+Use the finer step for those acceptance checks until 1 ms contact stability is
+resolved; the readiness thresholds remain active.
 
 Navigation consumers must use the repaired installation built for this batch.
 MPC checks ROS stamp ages when simulated time is active; physical deployments

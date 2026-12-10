@@ -238,9 +238,9 @@ Options options(int argc, char** argv) {
     throw std::runtime_error(
         "Periods, duration, acceleration and viewport dimensions must be positive; turn fraction "
         "must be (0,1]");
-  if (o.config.contact_step < .000001 || o.config.contact_step > .0001 ||
+  if (o.config.contact_step < .000001 || o.config.contact_step > .001 ||
       std::abs(.001 / o.config.contact_step - std::round(.001 / o.config.contact_step)) > 1e-8)
-    throw std::runtime_error("contact-step must divide 1 ms and be between 1 and 100 microseconds");
+    throw std::runtime_error("contact-step must divide 1 ms and be between 1 and 1000 microseconds");
   if (!std::isfinite(o.move_duration) || o.move_duration < 0 || !std::isfinite(o.slope_angle) ||
       std::abs(o.slope_angle) >= 60 || o.fps > 240 || o.width > 8192 || o.height > 8192 ||
       (o.width % 2 && !o.video.empty()) || (o.height % 2 && !o.video.empty()))
