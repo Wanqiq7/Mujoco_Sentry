@@ -74,17 +74,10 @@ class Adapter(cmd_vel_adapter.SentrySimCmdAdapter):
         ]
 
 
-def replay_adapter(name, events):
+def replay_adapter(events):
     adapter = Adapter()
     rows = []
     for t, event in enumerate(events):
-        # A stopped source sends no updates; a dropped link still receives upstream samples.
-        upstream = event.delivered
-        downstream = True
-        if name == "upstream":
-            upstream = t == 0 or (t >= 310 and event.delivered)
-        elif name in ("downstream", "repeat"):
-            upstream = t % 10 == 0
-            downstream = event.delivered
-        rows.append(adapter.advance(t, event, upstream, downstream))
+        upstream = event.delivered if event.upstream is None else event.upstream
+        rows.append(adapter.advance(t, event, upstream, event.link_available))
     return rows

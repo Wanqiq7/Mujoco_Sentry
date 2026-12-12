@@ -40,3 +40,29 @@ class AuditTest(unittest.TestCase):
             (p / "x").symlink_to(foreign / "x")
             with self.assertRaises(ValueError):
                 resource(root / "install", "p", "x")
+
+    def test_imu_override(self):
+        from parameters import launch_literal
+
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "launch.py"
+            path.write_text(
+                'f(launch_arguments={"pointlio_imu_topic": "other/imu"}.items())'
+            )
+            self.assertEqual(launch_literal(path, "pointlio_imu_topic"), "other/imu")
+            path.write_text('# "pointlio_imu_topic": "other/imu"')
+            with self.assertRaises(ValueError):
+                launch_literal(path, "pointlio_imu_topic")
+
+    def test_only_explicit_deadzone_is_an_experiment(self):
+        from parameters import DEADZONE
+
+        formal = {DEADZONE: 0.1, "other": 0.1}
+        current = {DEADZONE: 0.02, "other": 0.02}
+        self.assertEqual(
+            {r["category"] for r in compare(formal, current)}, {"unauthorized"}
+        )
+        result = {r["field"]: r["category"] for r in compare(formal, current, 0.02)}
+        self.assertEqual(result, {DEADZONE: "experiment", "other": "unauthorized"})
+        with self.assertRaises(ValueError):
+            compare(formal, current, float("nan"))

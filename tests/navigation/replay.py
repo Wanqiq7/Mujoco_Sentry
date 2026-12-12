@@ -51,6 +51,8 @@ def first_difference(expected, actual):
 @dataclass(frozen=True)
 class Input:
     delivered: bool = True
+    upstream: bool | None = None  # None: normal one-to-one source/delivery
+    link_available: bool = True
     x: float = 1.0
     y: float = 0.0
     w: float = 0.0
@@ -198,11 +200,19 @@ def cases():
             event = Input(delivered=t % 10 == 0)
             if t < 310:
                 if name == "upstream":
-                    event = Input(delivered=t % 10 == 0, age=t, received=t)
+                    event = Input(
+                        delivered=t % 10 == 0, age=t, received=t, upstream=t == 0
+                    )
                 if name == "downstream":
-                    event = Input(delivered=t == 0)
+                    event = Input(
+                        delivered=t == 0, upstream=t % 10 == 0, link_available=t == 0
+                    )
                 if name == "repeat":
-                    event = Input(delivered=t in (0, 140))
+                    event = Input(
+                        delivered=t in (0, 140),
+                        upstream=t % 10 == 0,
+                        link_available=t in (0, 140),
+                    )
                 if name == "withdraw":
                     event = Input(delivered=t in (0, 100), invalid=t == 100)
                 if name == "zero":
@@ -226,6 +236,29 @@ def check_timing(name, bridge):
     for t, expected in checks.get(name, []) + [(310, True)]:
         if bridge[t]["fresh"] != expected:
             raise ValueError((name, t, expected, bridge[t]))
+
+
+def stopped(row):
+    return all(abs(row[field]) <= 1e-5 for field in ("vx", "vy", "wz"))
+
+
+def timing_difference(reference, session):
+    def states(trace):
+        return [
+            dict(tick=row["tick"], source=row["source"], stopped=stopped(row))
+            for row in trace
+        ]
+
+    return first_difference(states(reference), states(session))
+
+
+def verify_reset(trace, reset_tick):
+    if (
+        not 0 < reset_tick < len(trace)
+        or stopped(trace[reset_tick - 1])
+        or not all(map(stopped, trace[reset_tick:]))
+    ):
+        raise ValueError("missing pre-reset motion or stale command after reset")
 
 
 def main():
@@ -252,10 +285,13 @@ def main():
             mode,
             [[1, 1, 0, 0, 0]]
             + [[0, 0, 0, 0, 0]] * 60
-            + [[0, 0, 0, 0, 1], [0, 0, 0, 0, 0]],
+            + [[0, 0, 0, 0, 1]]
+            + [[0, 0, 0, 0, 0]] * 300,
         )
         write("reset-" + mode, trace)
+        verify_reset(trace, 61)
     differences = {}
+    expiry = {}
     for name, events in cases():
         motion = name in ("stop", "forward", "reverse", "left", "right", "combined")
         if args.suite != "all" and motion != (args.suite == "motion"):
@@ -281,11 +317,17 @@ def main():
             ):
                 raise ValueError("withdrawal indistinguishable from a valid stop")
         check_timing(name, bridge)
-        rows = replay_adapter(name, events)
+        rows = replay_adapter(events)
         for mode in ("session", "pad"):
             actual, _ = run(mode, rows, events[0].yaw)
             diff = first_difference(expected, actual)
             key = name + "-" + mode
+            if not motion:
+                expiry[key] = dict(
+                    first=timing_difference(expected, actual),
+                    reference_200=expected[200],
+                    session_200=actual[200],
+                )
             if diff is not None:
                 differences[key] = diff
                 print(key, diff)
@@ -300,9 +342,17 @@ def main():
                     first_difference=diff,
                 ),
             )
+    write("expiry", expiry)
     write("differences", differences)
-    print(f"{len(differences)} divergent traces; report: {args.output}")
-    return int(bool(differences))
+    if expiry:
+        failures = sum(item["first"] is not None for item in expiry.values())
+        print(
+            f"{failures}/{len(expiry)} timing mismatches; report: {args.output / 'expiry.json'}"
+        )
+    if args.suite == "expiry":
+        return int(not expiry or failures > 0)
+    print(f"{len(differences)} divergent CMD traces; report: {args.output}")
+    return int(bool(differences) or any(item["first"] for item in expiry.values()))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,8 @@ parser.add_argument(
 )
 args = parser.parse_args()
 source = args.source.resolve()
+if args.destination.is_symlink():
+    parser.error(f"destination already exists as a symlink: {args.destination}")
 destination = args.destination.resolve()
 if source == destination or source in destination.parents:
     parser.error("destination must differ from the source")
@@ -32,7 +34,7 @@ if bundle:
         parser.error("a standalone bundle cannot use --simulation-share")
     share = source
     manifest = share / "manifest.yaml"
-    if not manifest.is_file():
+    if not manifest.is_file() or manifest.is_symlink():
         parser.error(f"missing input: {manifest}")
     metadata = yaml.safe_load(manifest.read_text())
     if (not isinstance(metadata, dict) or metadata.get("format") != "rmuc-2026-v1"

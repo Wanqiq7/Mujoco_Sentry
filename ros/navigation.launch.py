@@ -105,7 +105,7 @@ def build(output, phase, world, templates):
         ]
     else:
         map_file = output / "map.yaml"
-        if world == "slalom" and phase in ("navigation", "full"):
+        if "slalom.yaml" in templates:
             metadata = yaml.safe_load(templates["slalom.yaml"])
             if metadata["image"] != "slalom.pgm" or metadata["origin"] != [0, 0, 0] or metadata["resolution"] != 0.05:
                 raise ValueError("Installed slalom map does not match the MuJoCo scene")

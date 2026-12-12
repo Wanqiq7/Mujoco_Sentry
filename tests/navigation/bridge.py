@@ -3,19 +3,19 @@
 import argparse
 import csv
 import json
-import os
 from pathlib import Path
 import subprocess
 import time
 
 import rclpy
+from isolation import require_local_domain
 from rclpy.qos import qos_profile_sensor_data
 from ament_index_python.packages import get_packages_with_prefixes
 from livox_ros_driver2.msg import CustomMsg
 from ros_interfaces.msg import YawJointState
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu, JointState
-from std_msgs.msg import Empty
+from std_msgs.msg import Bool, Empty
 
 
 def ns(stamp):
@@ -27,12 +27,7 @@ def main():
     for name in ("launcher", "prefix", "output"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
-    if (
-        os.getenv("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"
-        or int(os.getenv("ROS_DOMAIN_ID", "0")) <= 0
-        or any(os.getenv(k) for k in ("ROS_STATIC_PEERS", "ROS_DISCOVERY_SERVER"))
-    ):
-        parser.error("use a dedicated localhost domain without peers")
+    require_local_domain()
     if {
         "sentry_simulation",
         "point_lio",
@@ -76,6 +71,8 @@ def main():
     listen("/sentry/yaw_joint_state", YawJointState, "base_link")
     listen("/sim/gimbal/joint_states", JointState, "base_link")
     node.create_subscription(Clock, "/clock", lambda m: clocks.append(ns(m.clock)), 10)
+    pause = node.create_publisher(Bool, "/sim/pause", 10)
+    step = node.create_publisher(Empty, "/sim/step", 10)
     reset = node.create_publisher(Empty, "/sim/reset", 10)
     command = [
         str(args.launcher.resolve()),
@@ -97,7 +94,11 @@ def main():
         until = time.monotonic() + 1
         while time.monotonic() < until:
             rclpy.spin_once(node, timeout_sec=0.05)
-        if clocks or samples or reset.get_subscription_count():
+        if (
+            clocks
+            or samples
+            or any(p.get_subscription_count() for p in (pause, step, reset))
+        ):
             raise RuntimeError("domain in use")
         with subprocess.Popen(command, start_new_session=True) as child:
             try:
@@ -112,8 +113,32 @@ def main():
                         and len(samples) == 4
                         and len(samples["/livox/lidar"]) >= 3
                         and clocks
-                        and reset.get_subscription_count() == 1
+                        and all(
+                            p.get_subscription_count() == 1
+                            for p in (pause, step, reset)
+                        )
                     ):
+
+                        def spin(seconds):
+                            until = time.monotonic() + seconds
+                            while time.monotonic() < until:
+                                rclpy.spin_once(node, timeout_sec=0.01)
+
+                        pause.publish(Bool(data=True))
+                        spin(0.3)
+                        frozen = clocks[-1]
+                        spin(0.4)
+                        if clocks[-1] != frozen:
+                            raise ValueError("clock advanced while paused")
+                        step.publish(Empty())
+                        spin(0.25)
+                        if clocks[-1] != frozen + 1000000:
+                            raise ValueError("expected one 1 ms step")
+                        pause.publish(Bool(data=False))
+                        spin(0.4)
+                        if clocks[-1] <= frozen + 1000000:
+                            raise ValueError("resume failed")
+                        print("Paused, stepped 1 ms, resumed at", clocks[-1])
                         reset.publish(Empty())
                         sent = True
                 if child.returncode != 0 or not sent:

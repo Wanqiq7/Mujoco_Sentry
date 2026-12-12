@@ -53,7 +53,7 @@ def navigation_templates(args, arguments):
         if args.phase == "full":
             paths.append(resource / "world.yaml")
     templates = {path.name: path.read_text() for path in paths}
-    if args.world == "slalom" and args.phase in ("navigation", "full"):
+    if args.world == "slalom" and args.phase == "navigation":
         maps = Path(get_package_share_directory("navi2")) / "maps/slalom"
         templates["slalom.yaml"] = (maps / "slalom.yaml").read_text()
         templates["slalom.pgm"] = base64.b64encode((maps / "slalom.pgm").read_bytes()).decode("ascii")

@@ -5,6 +5,7 @@ import ast
 from collections import Counter
 import hashlib
 import json
+import math
 from pathlib import Path
 import yaml
 
@@ -47,7 +48,14 @@ def kind(value):
     return type(value).__name__
 
 
-def compare(formal, current, experiments=None):
+DEADZONE = "controller_server.ros__parameters.FollowPath.deadzone_speed_threshold"
+
+
+def compare(formal, current, declared_deadzone=None):
+    if declared_deadzone is not None and (
+        not math.isfinite(declared_deadzone) or declared_deadzone < 0
+    ):
+        raise ValueError("expected a nonnegative finite MPC deadzone")
     if not formal:
         raise ValueError("no reference inputs")
     rows = []
@@ -70,7 +78,12 @@ def compare(formal, current, experiments=None):
             )
         ):
             category = "environment"
-        elif key in (experiments or {}) and experiments[key] == b:
+        elif (
+            key == DEADZONE
+            and key in formal
+            and declared_deadzone is not None
+            and declared_deadzone == b
+        ):
             category = "experiment"
         elif key not in formal:
             category = "extra"
@@ -113,7 +126,20 @@ def literals(path, call_name):
     return result
 
 
-def audit(prefix, run):
+def launch_literal(path, name):
+    values = [
+        val
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Dict)
+        for key, val in zip(node.keys, node.values)
+        if isinstance(key, ast.Constant) and key.value == name
+    ]
+    if len(values) != 1 or not isinstance(values[0], ast.Constant):
+        raise ValueError(f"{path}: unresolved launch argument {name}")
+    return values[0].value
+
+
+def audit(prefix, run, declared_deadzone=None):
     sources = {}
 
     def source(path):
@@ -129,7 +155,10 @@ def audit(prefix, run):
     def defaults(pkg, name):
         return literals(installed(pkg, "launch/" + name), "DeclareLaunchArgument")
 
-    single = defaults("point_lio", "single_livox_pointlio_intra_process.launch.py")
+    single_path = installed(
+        "point_lio", "launch/single_livox_pointlio_intra_process.launch.py"
+    )
+    single = literals(single_path, "DeclareLaunchArgument")
     nav = defaults("navi2", "navigation2.launch.py")
     nested = defaults("navi2", "navigation_launch.py")
     bridge = defaults("ros2_libxr", "ros2_libxr_launch.py")
@@ -153,15 +182,22 @@ def audit(prefix, run):
             overrides["/**.ros__parameters.chassis.enabled"] = yaml.safe_load(
                 single["chassis_enabled"]
             )
+            overrides["/**.ros__parameters.common.imu_topic"] = launch_literal(
+                single_path, "pointlio_imu_topic"
+            )
         formal.update(overrides)
-        for row in compare(formal, current):
+        for row in compare(
+            formal, current, declared_deadzone if pkg == "navi2" else None
+        ):
             key = row["field"]
             row.update(
                 package=pkg,
                 file_value=raw.get(key),
                 formal_source=str(path),
                 current_source=str(sample),
-                launch_override=str(launch) if key in overrides else None,
+                launch_override=(
+                    [str(single_path), str(launch)] if key in overrides else None
+                ),
             )
             rows.append(row)
     candidates = list(
@@ -198,6 +234,7 @@ def audit(prefix, run):
         )
         rows.append(row)
     return dict(
+        declared_deadzone=declared_deadzone,
         sources=sources,
         rows=rows,
         counts=dict(Counter(r["category"] for r in rows)),
@@ -220,8 +257,13 @@ def main():
     parser.add_argument("prefix", type=Path)
     parser.add_argument("run", type=Path)
     parser.add_argument("report", type=Path)
+    parser.add_argument(
+        "--declared-deadzone",
+        type=float,
+        help="audit annotation only; not proof of an active experiment",
+    )
     args = parser.parse_args()
-    result = audit(args.prefix.resolve(), args.run.resolve())
+    result = audit(args.prefix.resolve(), args.run.resolve(), args.declared_deadzone)
     with args.report.open("x") as stream:
         json.dump(result, stream, indent=2, allow_nan=False)
     print(result["counts"], "unverified:", result["unverified"])

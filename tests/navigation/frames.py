@@ -1,13 +1,13 @@
 """Check the installed test-only navigation capture. No fallback to a device node."""
 
 from collections import deque
-import os
 from pathlib import Path
 import struct
 import subprocess
 import time
 
 import rclpy
+from isolation import require_local_domain
 from rclpy.qos import qos_profile_sensor_data
 from ament_index_python.packages import get_package_prefix
 from geometry_msgs.msg import Twist
@@ -16,13 +16,7 @@ from std_msgs.msg import UInt8MultiArray
 
 
 def main():
-    if (
-        os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"
-        or int(os.environ.get("ROS_DOMAIN_ID", "0")) <= 0
-        or os.getenv("ROS_STATIC_PEERS")
-        or os.getenv("ROS_DISCOVERY_SERVER")
-    ):
-        raise RuntimeError("a dedicated, empty localhost domain is required")
+    require_local_domain()
     binary = (
         Path(get_package_prefix("ros2_libxr"))
         / "lib/ros2_libxr/chassis_command_capture"

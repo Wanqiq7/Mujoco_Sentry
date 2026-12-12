@@ -1,4 +1,4 @@
-"""Rebuild the pinned, locally licensed course; never modify the supplied bundle."""
+"""Rebuild the pinned, locally held course; never modify the supplied bundle."""
 
 import argparse
 import filecmp
@@ -13,6 +13,8 @@ def check(converter, bundle, assets):
     with tempfile.TemporaryDirectory(prefix="rebuild-rmuc-") as d:
         source = Path(d) / "inputs"
         dest = Path(d) / "rebuilt"
+        if any(path.is_symlink() for path in bundle.iterdir()):
+            raise ValueError("test needs regular local bundle inputs, not links")
         shutil.copytree(bundle, source, symlinks=True)
 
         def convert(output, error=None):
@@ -26,6 +28,11 @@ def check(converter, bundle, assets):
 
         convert(dest)
         convert(dest, "already exists")
+        dangling = Path(d) / "dangling"
+        dangling.symlink_to(Path(d) / "nonexistent")
+        convert(dangling, "already exists")
+        if dangling.exists():
+            raise AssertionError("wrote through dangling destination")
         for name in (
             "map.yaml",
             "map.pcd",
@@ -49,7 +56,7 @@ def check(converter, bundle, assets):
         if bad.exists():
             raise AssertionError("failed conversion wrote files")
         print(
-            "Rebuilt mesh, collision model, map, point cloud and scene settings match byte-for-byte; four negative controls passed."
+            "Rebuilt mesh, collision model, map, point cloud and scene settings match byte-for-byte; five negative controls passed."
         )
 
 

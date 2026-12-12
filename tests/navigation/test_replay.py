@@ -20,3 +20,14 @@ class TraceTest(unittest.TestCase):
         self.assertIsNotNone(first_difference(trace, trace[:1]))
         self.assertIsNotNone(first_difference([], []))
         self.assertIsNotNone(first_difference([row], [dict(row, valid=0)]))
+
+    def test_expiry_is_independent_of_axis_and_ramp(self):
+        from replay import timing_difference, verify_reset
+
+        moving = dict(tick=0, source=1, vx=1.0, vy=0.0, wz=0.0)
+        stopped = dict(moving, tick=1, source=0, vx=0.0)
+        actual = [dict(moving, vx=0.0, vy=0.006), dict(stopped, source=1)]
+        self.assertEqual(timing_difference([moving, stopped], actual)["index"], 1)
+        verify_reset([moving, stopped], 1)
+        with self.assertRaises(ValueError):
+            verify_reset([moving, stopped, moving], 1)
