@@ -64,13 +64,13 @@ const std::set<std::string_view> value_options = {"--assets",
                                                   "--world"};
 
 void help() {
-  std::cout
-      << "Usage: sentry-sim [--launch-config YAML] [--config YAML] "
-         "[--headless | --gui] [--duration SEC]\n"
-         "  --launch-config YAML  Startup settings (gui.enabled, navigation.enabled, duration)\n"
-         "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
-         "Command-line options override the selected files for this run only.\n"
-         "Additional runtime options:\n";
+  std::cout << "Usage: sentry-sim [--launch-config YAML] [--config YAML] "
+               "[--headless | --gui] [--duration SEC]\n"
+               "  --launch-config YAML  Startup settings (gui.enabled, navigation.enabled, "
+               "experiment.enabled, duration)\n"
+               "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
+               "Command-line options override the selected files for this run only.\n"
+               "Additional runtime options:\n";
   for (auto name : switches) std::cout << "  " << name << '\n';
   for (auto name : value_options) std::cout << "  " << name << " VALUE\n";
 }
@@ -84,13 +84,44 @@ fs::path config_path(const fs::path& path) {
 bool enabled(const YAML::Node& config, const char* section, bool fallback) {
   if (!config[section]) return fallback;
   auto value = config[section]["enabled"];
-  if (!value || !value.IsScalar())
+  if (!value || !value.IsScalar() ||
+      (value.Tag() != "?" && value.Tag() != "tag:yaml.org,2002:bool"))
     throw std::runtime_error(std::string("Expected boolean for ") + section + ".enabled");
   return value.as<bool>();
 }
 
+// Only this launcher reads the delta. Pass validated values to either backend,
+// not a file to reinterpret after startup.
+std::optional<std::string> experiment_radius(const fs::path& path) try {
+  const auto docs = YAML::LoadAllFromFile(config_path(path).string());
+  if (docs.size() != 1 || !docs.front().IsMap())
+    throw std::runtime_error("Expected one mapping of experiment fields");
+  std::optional<std::string> radius;
+  for (const auto& entry : docs.front()) {
+    if (!entry.first.IsScalar()) throw std::runtime_error("Expected a field name");
+    const auto& key = entry.first.Scalar();
+    if (key != "nominal-wheel-radius")
+      throw std::runtime_error(key +
+                               ": not whitelisted; model parameters belong in simulation.yaml");
+    if (radius) throw std::runtime_error(key + ": duplicate field");
+    const auto& value = entry.second;
+    if (!value.IsScalar() || (value.Tag() != "?" && value.Tag() != "tag:yaml.org,2002:float" &&
+                              value.Tag() != "tag:yaml.org,2002:int"))
+      throw std::runtime_error(key + ": expected a number in metres");
+    radius = value.Scalar();
+    float metres;
+    const auto end = radius->data() + radius->size();
+    const auto result = std::from_chars(radius->data(), end, metres);
+    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(metres) || metres <= 0)
+      throw std::runtime_error(key + ": expected a positive finite number in metres");
+  }
+  return radius;
+} catch (const std::exception& error) {
+  throw std::runtime_error("Invalid experiment " + path.string() + ": " + error.what());
+}
+
 void check_outputs(const std::vector<std::string>& arguments, const fs::path& launch,
-                   const fs::path& simulation, bool navigation) {
+                   const fs::path& simulation, const fs::path& experiment, bool navigation) {
   // ROS resolves relative file names inside --output rather than the caller's cwd.
   fs::path directory;
   if (navigation) {
@@ -98,7 +129,9 @@ void check_outputs(const std::vector<std::string>& arguments, const fs::path& la
       if (arguments[i] == "--output") directory = arguments[i + 1];
   }
   auto check = [&](const fs::path& path) {
-    if (fs::exists(path) && (fs::equivalent(path, launch) || fs::equivalent(path, simulation)))
+    if (path.lexically_normal() == experiment ||
+        (fs::exists(path) && (fs::equivalent(path, launch) || fs::equivalent(path, simulation) ||
+                              (fs::exists(experiment) && fs::equivalent(path, experiment)))))
       throw std::runtime_error("Output would overwrite configuration: " + path.string());
   };
   if (navigation && !directory.empty()) {
@@ -159,10 +192,11 @@ int main(int argc, char** argv) try {
 
   launch = config_path(launch);
   simulation = config_path(simulation);
-  bool navigation;
+  bool navigation, experiment;
   try {
     const auto config = YAML::LoadFile(launch.string());
     if (!config.IsMap()) throw std::runtime_error("Expected a YAML mapping");
+    experiment = enabled(config, "experiment", false);
     navigation = enabled(config, "navigation", false);
     if (!gui) gui = enabled(config, "gui", true);
     if (!duration && config["duration"]) duration = config["duration"].as<std::string>();
@@ -170,7 +204,14 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("Invalid launch configuration " + launch.string() + ": " +
                              error.what());
   }
-  check_outputs(arguments, launch, simulation, navigation);
+  const auto delta = launch.parent_path() / "experiment.yaml";
+  check_outputs(arguments, launch, simulation, delta, navigation);
+  std::optional<std::string> radius;
+  if (experiment) {
+    radius = experiment_radius(delta);
+    arguments.insert(arguments.end(), {"--experiment-file", delta.string()});
+    if (radius) arguments.insert(arguments.end(), {"--nominal-wheel-radius", *radius});
+  }
   if (duration) {
     double seconds;
     const auto end = duration->data() + duration->size();
@@ -190,7 +231,11 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("Missing or non-executable launcher: " + program.string() +
                              ". Rebuild with ./build.bash.");
   std::cerr << "[launch] launch=" << launch << " simulation=" << simulation
-            << " gui=" << std::boolalpha << *gui << " navigation=" << navigation;
+            << " mode=" << (experiment ? "experiment" : "baseline") << " source=embedded"
+            << " overrides=" << (radius ? 1 : 0);
+  if (experiment) std::cerr << " experiment=" << delta;
+  if (radius) std::cerr << " nominal-wheel-radius=" << *radius;
+  std::cerr << " gui=" << std::boolalpha << *gui << " navigation=" << navigation;
   if (duration) std::cerr << " duration=" << *duration << "s";
   std::cerr << '\n';
 

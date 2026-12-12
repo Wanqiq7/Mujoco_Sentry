@@ -4,3 +4,5 @@ navigation:
   enabled: false
 # Optional duration in seconds for bounded runs. Omit to use the program default.
 # duration: 4.5
+experiment:
+  enabled: false  # true: apply the adjacent experiment.yaml to this run only

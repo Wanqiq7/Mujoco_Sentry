@@ -240,9 +240,8 @@ struct Session::Impl {
     gimbal->SetSimulationPolicy(gimbal_policy);
     power = std::make_unique<PowerControl>(nullptr);
     auto& cp = chassis_config;
-    cp.chassis_param.wheel_radius = contact_param[0];
-    cp.chassis_param.wheel_to_center =
-        std::hypot(model->body_pos[3 * bodies[0]], model->body_pos[3 * bodies[0] + 1]);
+    cp.chassis_param.wheel_radius = cfg.nominal_wheel_radius;
+    cp.chassis_param.wheel_to_center = nominal::wheel_to_center;
     cp.chassis_param.mass_kg = mass_kg;
     cp.chassis_param.reduction_ratio = 19;
     cp.chassis_param.yaw_inertia_kg_m2 = mass[5 * model->nv + 5] - model->dof_armature[5];

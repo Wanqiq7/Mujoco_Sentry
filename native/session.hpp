@@ -2,11 +2,13 @@
 #include <mujoco/mujoco.h>
 
 #include "lidar.hpp"
+#include "nominal_geometry.hpp"
 #include <array>
 #include <filesystem>
 #include <memory>
 namespace sentry {
 struct Config {
+  double nominal_wheel_radius = nominal::wheel_radius;
   double spawn_x = 0, spawn_y = 0, spawn_z = .037, spawn_yaw = 0;
   bool lidar_enabled = false;
   unsigned lidar_segments = 1;

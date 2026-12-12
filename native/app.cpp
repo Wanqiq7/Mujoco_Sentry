@@ -154,7 +154,11 @@ Options options(int argc, char** argv) {
       o.config.*fields.at(key) = std::stod(value());
       continue;
     }
-    if (key == "lidar-backend")
+    if (key == "experiment-file")
+      o.experiment_file = value();
+    else if (key == "nominal-wheel-radius")
+      o.config.nominal_wheel_radius = std::stod(value());
+    else if (key == "lidar-backend")
       o.config.lidar_backend = value();
     else if (key == "lidar-python")
       o.config.lidar_python = value();
@@ -294,6 +298,11 @@ void prepare_model(Options& o) {
 void record_provenance(const Options& o) {
   std::ostringstream text;
   text << "Sentry native run\nMuJoCo " << mj_versionString() << "\n";
+  text << "configuration-mode: " << (o.experiment_file.empty() ? "baseline" : "experiment")
+       << "\nconfiguration-source: embedded\n";
+  if (!o.experiment_file.empty()) text << "experiment: " << o.experiment_file << '\n';
+  text << "nominal-wheel-radius: " << o.config.nominal_wheel_radius << '\n'
+       << "nominal-wheel-to-center: " << nominal::wheel_to_center << '\n';
   for (auto [name, member] : fields) text << name << ": " << o.config.*member << '\n';
   text << "rotor-seed: " << o.config.rotor_seed << "\ncoupling-ff: " << o.config.coupling_ff
        << "\npitch-limit: " << o.config.pitch_limit

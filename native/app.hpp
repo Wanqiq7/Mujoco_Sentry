@@ -7,6 +7,7 @@ namespace sentry {
 struct Options {
   double rate = 1.;
   Config config;
+  std::filesystem::path experiment_file;
   std::filesystem::path assets, model_dir, xml, csv, snapshot_dir, video, config_file, lidar_ply, scene;
   std::string move_profile = "none", mode = "dynamics", camera = "iso";
   double duration = 4.5, move_duration = 8, slope_angle = 0;

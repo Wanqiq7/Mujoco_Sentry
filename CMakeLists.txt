@@ -99,6 +99,18 @@ if(BUILD_TESTING)
 endif()
 add_library(sentry_session native/session.cpp native/contact_kernel.cpp native/lidar.cpp native/lidar_warp.cpp native/static_scene.cpp)
 target_link_libraries(sentry_session PUBLIC firmware_modules sentry_model yaml-cpp)
+
+# Nominal geometry is a build input, independent of the MuJoCo contact model.
+add_executable(sentry-export-geometry native/firmware/export_geometry.cpp)
+target_link_libraries(sentry-export-geometry PRIVATE yaml-cpp)
+set(geometry_header "${CMAKE_CURRENT_BINARY_DIR}/generated/nominal_geometry.hpp")
+add_custom_command(OUTPUT "${geometry_header}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND sentry-export-geometry "${firmware_yaml}" "${geometry_header}"
+  DEPENDS sentry-export-geometry "${firmware_yaml}"
+  VERBATIM)
+target_sources(sentry_session PRIVATE "${geometry_header}")
+target_include_directories(sentry_session PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(BUILD_TESTING)
   add_executable(static_scene_test tests/static_scene_test.cpp native/static_scene.cpp)
   target_link_libraries(static_scene_test PRIVATE sentry_model)
