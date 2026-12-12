@@ -1,6 +1,9 @@
 import argparse
+from contextlib import contextmanager
+import fcntl
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -144,7 +147,28 @@ def stop_process(process, sig=signal.SIGINT):
         process.wait()
 
 
-def run_epoch(args, simulation_args, output, control):
+@contextmanager
+def startup_config(arguments):
+    # The launcher has already resolved the launch switches and experiment
+    # values. Pin the remaining YAML before the first process starts, so every
+    # epoch parses the same bytes even if the source is replaced or deleted.
+    if "--config" not in arguments:
+        raise RuntimeError("Missing simulation configuration; use sentry-sim")
+    source = Path(arguments[arguments.index("--config") + 1])
+    fd = os.memfd_create("simulation.yaml", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    with os.fdopen(fd, "wb") as snapshot:
+        with source.open("rb") as stream:
+            shutil.copyfileobj(stream, snapshot)
+        snapshot.flush()
+        fcntl.fcntl(
+            fd,
+            fcntl.F_ADD_SEALS,
+            fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK,
+        )
+        yield fd
+
+
+def run_epoch(args, simulation_args, output, control, config_fd):
     output.mkdir(parents=True, exist_ok=True)
     os.environ.update(
         ROS_LOG_DIR=str(output / "ros-log"),
@@ -196,7 +220,11 @@ def run_epoch(args, simulation_args, output, control):
     )
     stack = gimbal = rviz = None
     born = time.time_ns()
-    child = subprocess.Popen(command, cwd=output, start_new_session=True)
+    # Keep the source path in run.json; only the native child needs the fd.
+    command[command.index("--config") + 1] = f"/proc/self/fd/{config_fd}"
+    child = subprocess.Popen(
+        command, cwd=output, start_new_session=True, pass_fds=(config_fd,)
+    )
     control["child"] = child
     try:
         contract = output / "sensor-contract.yaml"
@@ -330,20 +358,23 @@ def main():
         epoch = 0
         try:
             if not args.preflight:
-                while True:
-                    output = (
-                        args.output
-                        if epoch == 0
-                        else args.output / f"epoch-{epoch:03d}"
-                    )
-                    result = run_epoch(args, simulation_args, output, control)
-                    if result != 75 or control["stop"]:
-                        break
-                    epoch += 1
-                    print(
-                        f"Restarting owned simulation and navigation processes: epoch {epoch}",
-                        flush=True,
-                    )
+                with startup_config(simulation_args) as config_fd:
+                    while True:
+                        output = (
+                            args.output
+                            if epoch == 0
+                            else args.output / f"epoch-{epoch:03d}"
+                        )
+                        result = run_epoch(
+                            args, simulation_args, output, control, config_fd
+                        )
+                        if result != 75 or control["stop"]:
+                            break
+                        epoch += 1
+                        print(
+                            f"Restarting owned simulation and navigation processes: epoch {epoch}",
+                            flush=True,
+                        )
             save(
                 args.output / "lifecycle.json",
                 {"epochs": epoch + 1, "last_result": result},

@@ -355,7 +355,9 @@ Recorder::Recorder(const std::filesystem::path& path) {
            "forward_n,comp_left_n,comp_rf_nm,comp_lf_nm,comp_lb_nm,comp_rb_nm,chassis_x_m,chassis_"
            "y_m,model_mass_kg,model_wheel_radius_m,request_vx_world_mps,request_vy_world_mps,"
            "cmd_wz_rad_s,meas_wz_rad_s\n";
-  file_ << std::setprecision(12);
+  // The desktop supervisor and each session share the same file offset.
+  // Flush once so a new session never duplicates a buffered CSV header.
+  file_ << std::setprecision(12) << std::flush;
 }
 void Recorder::append(const Sample& s) {
   if (!file_.is_open() || simulation_steps(s.time) % 5) return;

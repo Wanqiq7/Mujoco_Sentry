@@ -32,7 +32,7 @@ struct View {
   mjvOption visual{};
   mjvScene scene{};
   mjrContext context{};
-  bool focused = true;
+  bool focused = true, reset_requested = false;
   Playback playback;
   bool left = false, right = false, sprint = false, variable = false,
        coupling = false, slope = true, freeze = false, limit = false, trail = true, ideal = false;
@@ -172,11 +172,7 @@ struct View {
         cancel();
         break;
       case GLFW_KEY_R:
-        cancel();
-        sim.reset();
-        playback = Playback(options.rate.value_or(1.));
-        history.clear();
-        trace.clear();
+        reset_requested = true;
         break;
       case GLFW_KEY_O: {
         constexpr double presets[] = {0, 3, 6, -4};
@@ -534,7 +530,7 @@ void png(const std::filesystem::path& path, const std::vector<unsigned char>& pi
     throw std::runtime_error("PNG write failed: " + std::string(image.message));
 }
 }  // namespace
-void viewer(Session& sim, const Options& o, Recorder& recorder) {
+bool viewer(Session& sim, const Options& o, Recorder& recorder) {
   glfwSetErrorCallback([](int, const char* error) { std::cerr << "GLFW: " << error << '\n'; });
   if (!glfwInit())
     throw std::runtime_error(
@@ -548,9 +544,12 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
   glfwMakeContextCurrent(w);
   glfwSwapInterval(0);
   std::cerr << "OpenGL renderer: " << glGetString(GL_RENDERER) << '\n';
+  bool reset = false;
   {
     View v(sim, o);
     v.window = w;
+    // Keys held across a reset are not commands in the new session.
+    v.suppressed = v.physical_keys();
     glfwSetWindowUserPointer(w, &v);
     glfwSetKeyCallback(w, [](GLFWwindow* w, int key, int, int action, int) {
       auto& view = *static_cast<View*>(glfwGetWindowUserPointer(w));
@@ -616,6 +615,10 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
     };
     while (!glfwWindowShouldClose(w) && !finished()) {
       glfwPollEvents();
+      if (v.reset_requested) {
+        reset = true;
+        break;
+      }
       auto now = std::chrono::steady_clock::now();
       double dt = std::chrono::duration<double>(now - previous).count();
       previous = now;
@@ -653,6 +656,7 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
   }
   glfwDestroyWindow(w);
   glfwTerminate();
+  return reset;
 }
 void media(Session& sim, const Options& o, Recorder& recorder) {
   Offscreen offscreen(o.width, o.height);

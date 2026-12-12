@@ -43,7 +43,7 @@ Use `--headless` to override `gui.enabled: true` for a single run.
 
 `--gui` displays the live ROS-owned MuJoCo session. Drag to orbit, right-drag to
 pan, and scroll to zoom. Space pauses or resumes the shared simulation clock,
-R restarts the complete session, V switches between following the robot and the
+R resets the complete session, V switches between following the robot and the
 whole field, and Esc or closing the MuJoCo window ends the session. Chassis
 commands still come from ROS. `--rviz` opens a matching navigation view with the
 map, Point-LIO cloud, chassis estimate, path and Nav2 goal tool. The launcher
@@ -88,7 +88,9 @@ ros2 topic pub --once /sim/reset std_msgs/msg/Empty '{}'
 Ctrl-C stops the owned process groups. Reset ends the current native process and
 all owned consumers, then starts a fresh epoch in `epoch-001`, etc. Localization,
 TF buffers, actuator commands, random state and partially collected scans are
-recreated. `lifecycle.json` records the epochs. The launcher does not stop other
+recreated. Reset uses the launch settings, simulation configuration and experiment
+values captured at startup, even if the YAML files have changed. Exit and run
+`bin/sentry-sim` again to load edits. `lifecycle.json` records the epochs. The launcher does not stop other
 ROS processes; choose a dedicated `ROS_DOMAIN_ID` for concurrent sessions.
 
 `/sim/cmd_vel` is a `geometry_msgs/Twist` in `base_link`. `/sim/motion_mode`

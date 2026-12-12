@@ -73,6 +73,8 @@ void help() {
                "  --rate FACTOR         0 = unlimited, 1 = real time (headless standalone defaults "
                "to 0)\n"
                "Window: Space pause/resume, N single step, ,/. slower/faster, U unlimited/1x.\n"
+               "R resets the session and reopens the window with the original settings.\n"
+               "Exit and launch again to load configuration changes.\n"
                "Experiment: set experiment.enabled to true to read nominal-wheel-radius (metres)\n"
                "from experiment.yaml next to the selected startup file. Off by default.\n"
                "Command-line options override the selected files for this run only.\n"

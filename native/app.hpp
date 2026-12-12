@@ -29,6 +29,7 @@ class Recorder {
  private:
   std::ofstream file_;
 };
-void viewer(Session&, const Options&, Recorder&);
+// True requests a new session with the original startup options.
+bool viewer(Session&, const Options&, Recorder&);
 void media(Session&, const Options&, Recorder&);
 }  // namespace sentry
