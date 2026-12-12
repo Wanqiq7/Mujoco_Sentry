@@ -293,24 +293,24 @@ def main():
         if (args.gui or args.rviz) and not os.environ.get("DISPLAY"):
             raise RuntimeError("--gui/--rviz requires a desktop DISPLAY")
         args.output = (args.output or Path(f"output/navigation-{time.time_ns()}")).resolve()
+        # Only the conventional development install has a known source tree.
+        # A supplied prefix may sit inside an unrelated checkout on the target.
+        default_workspace = Path.home() / "Sentry/navi_minco_bit_jazzy"
         if args.navigation_prefix is None and args.navigation_workspace is None:
             args.navigation_prefix = Path(
-                os.environ.get("NAVIGATION_PREFIX")
-                or Path.home() / "Sentry/navi_minco_bit_jazzy/install"
+                os.environ.get("NAVIGATION_PREFIX") or default_workspace / "install"
             )
         if args.navigation_prefix:
             args.navigation_prefix = args.navigation_prefix.resolve()
+        audit_root = args.navigation_prefix
         if args.navigation_workspace:
-            workspace = args.navigation_workspace.resolve()
-            if not (workspace / ".git").exists():
-                raise RuntimeError(f"Navigation workspace is not a Git checkout: {workspace}")
-        else:
-            # A deployed prefix may have no checkout. Audit the installation
-            # itself, not its unrelated parent (e.g. all of /opt).
-            prefix = args.navigation_prefix
-            workspace = prefix.parent if (prefix.parent / ".git").exists() else prefix
-        dependency_roots = [workspace]
-        if args.navigation_prefix and args.navigation_prefix != workspace:
+            audit_root = args.navigation_workspace.resolve()
+            if not (audit_root / ".git").exists():
+                raise RuntimeError(f"Navigation workspace is not a Git checkout: {audit_root}")
+        elif audit_root == default_workspace / "install" and (default_workspace / ".git").exists():
+            audit_root = default_workspace
+        dependency_roots = [audit_root]
+        if args.navigation_prefix and args.navigation_prefix != audit_root:
             dependency_roots.append(args.navigation_prefix)
         for dependency in dependency_roots:
             if args.output == dependency or dependency in args.output.parents:
@@ -322,7 +322,7 @@ def main():
         configure_environment(args.navigation_prefix)
         check_dependencies(args.navigation_prefix)
         validate_outputs(simulation_args, args.output)
-        before = snapshot(workspace, dependency_roots)
+        before = snapshot(audit_root, dependency_roots)
         save(args.output / "navigation-before.json", before)
         control = {"stop": None, "child": None}
 
@@ -369,7 +369,7 @@ def main():
         finally:
             for sig, handler in old.items():
                 signal.signal(sig, handler)
-            after = snapshot(workspace, dependency_roots)
+            after = snapshot(audit_root, dependency_roots)
             save(args.output / "navigation-after.json", after)
             audit = compare(before, after)
             save(args.output / "audit-result.json", audit)

@@ -56,10 +56,11 @@ source checkout. Copy a self-contained navigation install, not symlinks back to
 a development machine. `--preflight` checks dependencies without starting physics.
 Use a fresh `--output` directory outside the prefix and any audited checkout.
 
-The launcher compares the installation before and after each run. If the
-prefix is directly inside a Git checkout, it also audits that workspace,
-including nested repositories and staging state. Use `--navigation-workspace`
-to explicitly select a checkout elsewhere; an invalid checkout is an error.
+The launcher compares the installation before and after each run. For the
+standard development layout (`~/Sentry/navi_minco_bit_jazzy/install`) it also
+audits the enclosing Git checkout, including nested repositories and staging
+state. For a custom prefix, pass `--navigation-workspace` to include its source
+checkout in the audit. An explicitly selected invalid checkout is an error.
 
 Phases are `bridge` (physics, sensors, joint adapter), `lio` (adds real
 Point-LIO), `navigation` (adds navigation without automatic folding), and `full`
