@@ -7,13 +7,14 @@
 #include "session.hpp"
 
 namespace sentry {
+class Playback;
 // Renders the ROS-owned Session. Input requests are handled by the ROS loop;
 // rendering never advances physics or writes joint/control state.
 class RosView {
  public:
-  RosView(Session& sim, int width, int height);
+  RosView(Session& sim, Playback& playback, int width, int height);
   ~RosView();
-  bool update(bool& paused, bool& reset);
+  bool update(bool& reset);
 
  private:
   struct Impl;

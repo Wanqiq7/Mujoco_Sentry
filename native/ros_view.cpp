@@ -1,4 +1,5 @@
 #include "ros_view.hpp"
+#include "app/playback_keys.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -15,12 +16,13 @@ struct RosView::Impl {
   mjvOption visual{};
   mjvScene scene{};
   mjrContext context{};
-  bool pause_requested = false, reset_requested = false, follow = true;
+  Playback& playback;
+  bool reset_requested = false, follow = true;
   double mouse_x = 0, mouse_y = 0;
   std::array<double, 3> previous_position{};
   std::chrono::steady_clock::time_point last_frame{};
 
-  explicit Impl(Session& value) : sim(value) {}
+  Impl(Session& value, Playback& clock) : sim(value), playback(clock) {}
   ~Impl() {
     if (window) {
       glfwMakeContextCurrent(window);
@@ -59,7 +61,7 @@ struct RosView::Impl {
       if (action != GLFW_PRESS) return;
       auto& view = *static_cast<Impl*>(glfwGetWindowUserPointer(w));
       if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(w, true);
-      if (key == GLFW_KEY_SPACE) view.pause_requested = !view.pause_requested;
+      playback_key(view.playback, key);
       if (key == GLFW_KEY_R) view.reset_requested = true;
       if (key == GLFW_KEY_V) {
         view.follow = !view.follow;
@@ -101,13 +103,9 @@ struct RosView::Impl {
     });
   }
 
-  bool update(bool& paused, bool& reset) {
+  bool update(bool& reset) {
     glfwPollEvents();
     if (glfwWindowShouldClose(window)) return false;
-    if (pause_requested) {
-      paused = !paused;
-      pause_requested = false;
-    }
     reset = reset || reset_requested;
     const auto now = std::chrono::steady_clock::now();
     if (now - last_frame < std::chrono::milliseconds(33)) return true;
@@ -116,8 +114,10 @@ struct RosView::Impl {
       for (int i = 0; i < 3; ++i) camera.lookat[i] += sim.data()->qpos[i] - previous_position[i];
     for (int i = 0; i < 3; ++i) previous_position[i] = sim.data()->qpos[i];
     char title[160];
-    std::snprintf(title, sizeof(title), "Sentry MuJoCo | ROS | t=%.3f | %s", sim.data()->time,
-                  paused ? "Paused" : "Running");
+    std::snprintf(title, sizeof(title),
+                  "Sentry MuJoCo | ROS | t=%.3f steps=%lld %s rate=%.3g",
+                  sim.data()->time, simulation_steps(sim.data()->time),
+                  playback.paused() ? "Paused" : "Running", playback.rate());
     glfwSetWindowTitle(window, title);
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
@@ -125,7 +125,7 @@ struct RosView::Impl {
     mjv_updateScene(sim.model(), sim.data(), &visual, nullptr, &camera, mjCAT_ALL, &scene);
     mjr_render({0, 0, width, height}, &scene, &context);
     mjr_overlay(mjFONT_NORMAL, mjGRID_TOPLEFT, {0, 0, width, height},
-                "ROS simulation\nSpace: pause/resume   R: reset   V: follow/map\n"
+                "ROS simulation\nSpace: pause/resume   N: step   R: reset\n, / .: speed   U: unlimited/1x   V: follow/map\n"
                 "Drag: orbit   Right drag: pan   Scroll: zoom   Esc: exit",
                 "", &context);
     glfwSwapBuffers(window);
@@ -133,9 +133,10 @@ struct RosView::Impl {
   }
 };
 
-RosView::RosView(Session& sim, int width, int height) : impl_(std::make_unique<Impl>(sim)) {
+RosView::RosView(Session& sim, Playback& playback, int width, int height)
+    : impl_(std::make_unique<Impl>(sim, playback)) {
   impl_->initialize(width, height);
 }
 RosView::~RosView() = default;
-bool RosView::update(bool& paused, bool& reset) { return impl_->update(paused, reset); }
+bool RosView::update(bool& reset) { return impl_->update(reset); }
 }  // namespace sentry

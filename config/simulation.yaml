@@ -73,5 +73,3 @@ coupling-filter: 0.02
 pitch-limit: false
 variable-rotor: false
 slope-compensation: true
-
-contact-step: 0.0001

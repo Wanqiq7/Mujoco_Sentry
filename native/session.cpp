@@ -117,7 +117,7 @@ struct Session::Impl {
     for (int i = 0; i < 8; ++i)
       if (std::abs(model->numeric_data[model->numeric_adr[terrain_id] + i] - terrain[i]) > 1e-9)
         throw std::runtime_error("XML terrain differs from simulation config; use --rebuild-xml");
-    model->opt.timestep = cfg.contact_step;
+    model->opt.timestep = kSimulationPeriodSeconds;
     data.reset(mj_makeData(model.get()));
     auto* spawn = model->key_qpos;
     spawn[0] = cfg.spawn_x;
@@ -306,7 +306,7 @@ struct Session::Impl {
                  body_y = -s * command_vx + c * command_vy;
     ai.chassis.vx = -body_y;
     ai.chassis.vy = body_x;
-    ai.chassis.wz = external_command ? body_command[2] : config.spin * std::min(1., ticks * .001);
+    ai.chassis.wz = external_command ? body_command[2] : config.spin * std::min(1., ticks * kSimulationPeriodSeconds);
     cmd.FeedRC(rc);
     cmd.SetCtrlMode(CMD::Mode::CMD_AUTO_CTRL);
     cmd.FeedAI(ai);
@@ -402,10 +402,10 @@ struct Session::Impl {
       mj_forward(m, d);
       ++ticks;
       ++clock_ticks;
-      d->time = ticks * .001;
+      d->time = ticks * kSimulationPeriodSeconds;
       return;
     }
-    for (int sub = 0; sub < std::llround(.001 / config.contact_step); ++sub) {
+    {
       mju_zero(data->qfrc_applied, model->nv);
       if (scene_contact) {
         double surfaces[16]{};
@@ -437,7 +437,7 @@ struct Session::Impl {
     }
     ++ticks;
     ++clock_ticks;
-    data->time = ticks * .001;
+    data->time = ticks * kSimulationPeriodSeconds;
   }
 };
 Session::Session(const std::filesystem::path& model, const Config& config)
@@ -564,7 +564,7 @@ mjData* Session::data() const { return impl_->data.get(); }
 Sample Session::sample() const {
   const auto& p = *impl_;
   Sample s;
-  s.time = p.ticks * .001;
+  s.time = p.ticks * kSimulationPeriodSeconds;
   auto angles = euler(p.data->sensordata + p.sensors[2]);
   auto ba = euler(p.data->sensordata + p.sensors[0]);
   auto ca = euler(p.data->qpos + 3);

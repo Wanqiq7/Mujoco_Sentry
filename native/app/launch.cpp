@@ -56,7 +56,6 @@ const std::set<std::string_view> value_options = {"--assets",
                                                   "--mu-lat",
                                                   "--referee-power-w",
                                                   "--referee-buffer-j",
-                                                  "--rate",
                                                   "--navigation-prefix",
                                                   "--navigation-workspace",
                                                   "--output",
@@ -69,6 +68,8 @@ void help() {
                "  --launch-config YAML  Startup settings (gui.enabled, navigation.enabled, "
                "experiment.enabled, duration)\n"
                "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
+               "  --rate FACTOR         0 = unlimited, 1 = real time (headless standalone defaults to 0)\n"
+               "Window: Space pause/resume, N single step, ,/. slower/faster, U unlimited/1x.\n"
                "Command-line options override the selected files for this run only.\n"
                "Additional runtime options:\n";
   for (auto name : switches) std::cout << "  " << name << '\n';
@@ -180,7 +181,7 @@ int main(int argc, char** argv) try {
       duration = value();
     else if (switches.contains(argument))
       arguments.emplace_back(argument);
-    else if (value_options.contains(argument)) {
+    else if (argument == "--rate" || value_options.contains(argument)) {
       arguments.emplace_back(argument);
       arguments.push_back(value());
     } else {

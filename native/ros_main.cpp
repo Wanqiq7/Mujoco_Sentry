@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "app.hpp"
+#include "app/playback.hpp"
 #include "model.hpp"
 #include "ros_sensors.hpp"
 #include "ros_view.hpp"
@@ -29,15 +30,10 @@ int main(int argc, char** argv) try {
   std::vector<char*> pointers;
   for (auto& argument : arguments) pointers.push_back(argument.data());
   auto options = sentry::options(static_cast<int>(pointers.size()), pointers.data());
-  if (!std::isfinite(options.rate) || options.rate <= 0)
-    throw std::runtime_error("--rate must be finite and positive");
   options.config.lidar_segments = 10;
   auto node = std::make_shared<rclcpp::Node>("sentry_mujoco");
-  bool paused = false, reset = false;
-  double rate = options.rate;
-  auto started = std::chrono::steady_clock::now();
-  auto pace_origin = started;
-  double pace_time = 0.;
+  bool reset = false;
+  sentry::Playback playback(options.rate);
   auto clock = node->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 10);
   auto truth = node->create_publisher<nav_msgs::msg::Odometry>("/sim/ground_truth/odom", 100);
   auto contact_count = node->create_publisher<std_msgs::msg::UInt32>("/sim/contact_count", 100);
@@ -46,16 +42,13 @@ int main(int argc, char** argv) try {
   sentry::Session sim(options.xml, options.config);
   auto pause_input = node->create_subscription<std_msgs::msg::Bool>(
       "/sim/pause", 10, [&](const std_msgs::msg::Bool& message) {
-        paused = message.data;
-        pace_origin = std::chrono::steady_clock::now();
-        pace_time = sim.sample().time;
+        playback.pause(message.data);
       });
+  auto step_input = node->create_subscription<std_msgs::msg::Empty>(
+      "/sim/step", 10, [&](const std_msgs::msg::Empty&) { playback.step(); });
   auto rate_input = node->create_subscription<std_msgs::msg::Float64>(
       "/sim/rate", 10, [&](const std_msgs::msg::Float64& message) {
-        if (!std::isfinite(message.data) || message.data <= 0) return;
-        rate = message.data;
-        pace_origin = std::chrono::steady_clock::now();
-        pace_time = sim.sample().time;
+        playback.set_rate(message.data);
       });
   auto reset_input = node->create_subscription<std_msgs::msg::Empty>(
       "/sim/reset", 10, [&](const std_msgs::msg::Empty&) { reset = true; });
@@ -95,20 +88,15 @@ int main(int argc, char** argv) try {
   sentry::record_provenance(options);
   std::unique_ptr<sentry::RosView> view;
   if (!options.headless)
-    view = std::make_unique<sentry::RosView>(sim, options.width, options.height);
-  started = std::chrono::steady_clock::now();
-  pace_origin = started;
-  for (int64_t tick = 0; rclcpp::ok() && tick < std::llround(options.duration * 1000);) {
+    view = std::make_unique<sentry::RosView>(sim, playback, options.width, options.height);
+  const auto started = std::chrono::steady_clock::now();
+  playback.restart();
+  for (int64_t tick = 0; rclcpp::ok() && tick < sentry::simulation_steps(options.duration);) {
     rclcpp::spin_some(node);
-    const bool was_paused = paused;
-    if (view && !view->update(paused, reset)) break;
-    if (paused != was_paused) {
-      pace_origin = std::chrono::steady_clock::now();
-      pace_time = sim.sample().time;
-    }
+    if (view && !view->update(reset)) break;
     if (reset) break;
-    if (paused) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    if (!playback.take_step()) {
+      playback.idle();
       continue;
     }
     sim.step();
@@ -148,14 +136,12 @@ int main(int argc, char** argv) try {
       contact_count->publish(count);
     }
     ++tick;
-    std::this_thread::sleep_until(
-        pace_origin + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                          std::chrono::duration<double>((sample.time - pace_time) / rate)));
   }
   const double wall =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
   std::cout << "ROS simulation seconds=" << sim.sample().time << " wall seconds=" << wall
-            << " achieved rate=" << sim.sample().time / wall << " requested rate=" << rate << '\n';
+            << " achieved rate=" << sim.sample().time / wall << " requested rate=" << playback.rate()
+            << " steps=" << sentry::simulation_steps(sim.sample().time) << '\n';
   rclcpp::shutdown();
   return reset ? 75 : 0;
 } catch (const std::exception& error) {

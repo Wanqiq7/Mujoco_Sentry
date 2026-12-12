@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "app.hpp"
+#include "app/playback.hpp"
 #include "model.hpp"
 int main(int argc, char** argv) try {
   auto o = sentry::options(argc, argv);
@@ -45,7 +46,10 @@ int main(int argc, char** argv) try {
   else {
     double st = 0, sx = 0, stt = 0, stx = 0;
     int n = 0;
-    for (int i = 0; i < std::llround(o.duration * 1000); ++i) {
+    sentry::Playback playback(o.rate_set ? o.rate : 0.);
+    const auto steps = sentry::simulation_steps(o.duration);
+    for (long long i = 0; i < steps; ++i) {
+      while (!playback.take_step()) playback.idle();
       auto move = sentry::move_profile(o, sim.sample().time);
       sim.command(move[0], move[1]);
       sim.step();
@@ -64,7 +68,8 @@ int main(int argc, char** argv) try {
     auto s = sim.sample();
     double denominator = n * stt - st * st;
     double drift = denominator > 0 ? (n * stx - st * sx) / denominator : 0;
-    std::cout << "{\"duration_s\":" << s.time << ",\"x_m\":" << s.x << ",\"y_m\":" << s.y
+    std::cout << "{\"duration_s\":" << s.time << ",\"steps\":" << steps
+              << ",\"step_s\":" << sentry::kSimulationPeriodSeconds << ",\"x_m\":" << s.x << ",\"y_m\":" << s.y
               << ",\"drift_rate_mps\":" << drift << ",\"pitch_rad\":" << s.pitch << "}\n";
     if (o.check && o.slope_angle && (std::abs(s.x - initial_x) > .04 || std::abs(drift) > .004))
       throw std::runtime_error("Slope drift exceeded acceptance bounds");

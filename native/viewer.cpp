@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "app.hpp"
+#include "app/playback_keys.hpp"
 namespace sentry {
 namespace {
 struct View {
@@ -32,7 +33,8 @@ struct View {
   mjvScene scene{};
   mjrContext context{};
   bool focused = true;
-  bool paused = false, left = false, right = false, sprint = false, variable = false,
+  Playback playback;
+  bool left = false, right = false, sprint = false, variable = false,
        coupling = false, slope = true, freeze = false, limit = false, trail = true, ideal = false;
   std::array<bool, 6> groups{false, false, false, true, false, true};
   std::array<bool, 4> suppressed{};
@@ -42,11 +44,12 @@ struct View {
   std::array<double, 3> follow_position{};
   double follow_heading = 0;
   double title_time = -1;
-  double speed = 1, spin = 0, mouse_x = 0, mouse_y = 0, scroll = 0;
+  double spin = 0, mouse_x = 0, mouse_y = 0, scroll = 0;
   int camera_index = 0, width = 1440, height = 900, scroll_offset = 0, left_scroll = 0;
   View(Session& s, const Options& o)
       : sim(s),
         options(o),
+        playback(o.rate),
         variable(o.config.variable_rotor),
         coupling(o.config.coupling_ff),
         slope(o.config.slope_compensation),
@@ -143,7 +146,7 @@ struct View {
     sim.command(0, 0);
   }
   void input() {
-    if (!window || paused || !focused) {
+    if (!window || playback.paused() || !focused) {
       sim.command(0, 0);
       return;
     }
@@ -158,18 +161,20 @@ struct View {
     sim.command(v * x / n, v * y / n);
   }
   void key(int key) {
+    playback_key(playback, key);
+    title_time = -1;
     switch (key) {
       case GLFW_KEY_ESCAPE:
         glfwSetWindowShouldClose(window, 1);
         break;
       case GLFW_KEY_P:
       case GLFW_KEY_SPACE:
-        paused = !paused;
         cancel();
         break;
       case GLFW_KEY_R:
         cancel();
         sim.reset();
+        playback.restart();
         history.clear();
         trace.clear();
         break;
@@ -226,12 +231,6 @@ struct View {
         apply_camera(modes[camera_index]);
         break;
       }
-      case GLFW_KEY_COMMA:
-        speed = std::max(.125, speed / 2);
-        break;
-      case GLFW_KEY_PERIOD:
-        speed = std::min(8., speed * 2);
-        break;
       default:
         break;
     }
@@ -326,10 +325,12 @@ struct View {
     }
     mjrRect full{0, 0, width, height}, vp{lw, 0, std::max(1, width - lw - rw), height};
     auto s = sim.sample();
-    if (window && (s.time < title_time || std::abs(s.time - title_time) > .1 || paused)) {
+    if (window && (s.time < title_time || std::abs(s.time - title_time) > .1 || playback.paused())) {
       char title[192];
-      std::snprintf(title, sizeof(title), "Sentry MuJoCo | C++ | t=%.3f request=%.3f,%.3f", s.time,
-                    s.request_vx, s.request_vy);
+      std::snprintf(title, sizeof(title),
+                    "Sentry MuJoCo | C++ | t=%.3f steps=%lld %s rate=%.3g request=%.3f,%.3f",
+                    s.time, simulation_steps(s.time), playback.paused() ? "Paused" : "Running",
+                    playback.rate(), s.request_vx, s.request_vy);
       glfwSetWindowTitle(window, title);
       title_time = s.time;
     }
@@ -347,8 +348,8 @@ struct View {
     mjr_rectangle(full, .07f, .08f, .1f, 1);
     mjr_render(vp, &scene, &context);
     mjr_overlay(
-        mjFONT_NORMAL, mjGRID_TOPLEFT, vp, paused ? "PAUSED" : "RUNNING",
-        ("t=" + std::to_string(s.time) + " s  speed=" + std::to_string(speed) + "x").c_str(),
+        mjFONT_NORMAL, mjGRID_TOPLEFT, vp, playback.paused() ? "PAUSED" : "RUNNING",
+        ("t=" + std::to_string(s.time) + " s  speed=" + (playback.rate() ? std::to_string(playback.rate()) + "x" : "unlimited")).c_str(),
         &context);
     mjrRect lp{0, 0, lw, height}, rp{width - rw, 0, rw, height};
     mjr_rectangle(lp, .10f, .12f, .15f, 1);
@@ -363,7 +364,7 @@ struct View {
              << variable << "\nB: slope compensation " << slope << "\nC: coupling feedforward "
              << coupling << "\nF: freeze patrol " << freeze << "\nL: pitch limits " << limit
              << "\nM: ideal playback " << ideal << "\nT: muzzle trail " << trail
-             << "\nV: camera\n, / .: playback speed\n\nPitch: " << s.pitch * 180 / M_PI
+             << "\nV: camera\nN: step while paused\n, / .: speed   U: unlimited/1x\n\nPitch: " << s.pitch * 180 / M_PI
              << " deg\nYaw: " << s.yaw * 180 / M_PI << " deg\nPosition: " << s.x << ", " << s.y
              << "\nVelocity: " << s.vx << ", " << s.vy << "\nPower: " << s.power
              << " W\nRequested vx/vy: " << s.request_vx << ", " << s.request_vy
@@ -603,14 +604,14 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
         mjv_moveCamera(v.sim.model(), r ? mjMOUSE_MOVE_V : mjMOUSE_ROTATE_V, dx, dy, &v.camera);
     });
     auto previous = std::chrono::steady_clock::now();
-    double accumulated = 0;
+    v.playback.restart();
     int frames = 0;
     double wall = 0;
     double open_wall = 0, closed_wall = 0;
     int open_frames = 0, closed_frames = 0;
     const auto finished = [&] {
       return o.duration_set && !o.benchmark &&
-             std::llround(sim.data()->time * 1000) >= std::llround(o.duration * 1000);
+             simulation_steps(sim.data()->time) >= simulation_steps(o.duration);
     };
     while (!glfwWindowShouldClose(w) && !finished()) {
       glfwPollEvents();
@@ -630,21 +631,20 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
         if (wall >= o.duration) break;
       }
       v.input();
-      if (!v.paused) accumulated += std::min(dt, .1) * v.speed;
-      for (int i = 0; accumulated >= .001 && i < 1000 && !finished(); ++i) {
+      const auto frame_end = now + std::chrono::milliseconds(16);
+      while (!finished() && std::chrono::steady_clock::now() < frame_end && v.playback.take_step()) {
         if (o.move_profile != "none") {
           auto move = move_profile(o, sim.sample().time);
           sim.command(move[0], move[1]);
         }
         sim.step();
         recorder.append(sim.sample());
-        if (std::llround(sim.sample().time * 1000) % 20 == 0) v.sample();
-        accumulated -= .001;
+        if (simulation_steps(sim.data()->time) % 20 == 0) v.sample();
       }
       v.draw();
       glfwSwapBuffers(w);
       ++frames;
-      std::this_thread::sleep_until(now + std::chrono::milliseconds(16));
+      if (v.playback.paused() || v.playback.rate()) std::this_thread::sleep_until(frame_end);
     }
     std::cerr << "Panels collapsed FPS=" << (closed_wall > 0 ? closed_frames / closed_wall : 0)
               << " expanded FPS=" << (open_wall > 0 ? open_frames / open_wall : 0) << '\n';

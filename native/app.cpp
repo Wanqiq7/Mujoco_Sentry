@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -85,7 +86,6 @@ const Fields fields = {{"big-yaw-c", &Config::big_c},
                        {"pid-omega-p", &Config::pid_omega_p},
                        {"mu-long", &Config::mu_long},
                        {"mu-lat", &Config::mu_lat},
-                       {"contact-step", &Config::contact_step},
                        {"contact-k", &Config::contact_k},
                        {"contact-c", &Config::contact_c}};
 // A simulation file may set only model and environment values. New shared
@@ -217,9 +217,14 @@ Options options(int argc, char** argv) {
     else if (key == "duration") {
       o.duration = std::stod(value());
       o.duration_set = true;
-    } else if (key == "rate")
-      o.rate = std::stod(value());
-    else if (key == "move-duration")
+    } else if (key == "rate") {
+      const auto text = value();
+      const auto end = text.data() + text.size();
+      const auto result = std::from_chars(text.data(), end, o.rate);
+      if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(o.rate) || o.rate < 0)
+        throw std::runtime_error("--rate must be finite and nonnegative (0 = unlimited)");
+      o.rate_set = true;
+    } else if (key == "move-duration")
       o.move_duration = std::stod(value());
     else if (key == "slope-angle")
       o.slope_angle = std::stod(value());
@@ -248,9 +253,6 @@ Options options(int argc, char** argv) {
     throw std::runtime_error(
         "Periods, duration, acceleration and viewport dimensions must be positive; turn fraction "
         "must be (0,1]");
-  if (o.config.contact_step < .000001 || o.config.contact_step > .001 ||
-      std::abs(.001 / o.config.contact_step - std::round(.001 / o.config.contact_step)) > 1e-8)
-    throw std::runtime_error("contact-step must divide 1 ms and be between 1 and 1000 microseconds");
   if (!std::isfinite(o.move_duration) || o.move_duration < 0 || !std::isfinite(o.slope_angle) ||
       std::abs(o.slope_angle) >= 60 || o.fps > 240 || o.width > 8192 || o.height > 8192 ||
       (o.width % 2 && !o.video.empty()) || (o.height % 2 && !o.video.empty()))
@@ -298,6 +300,7 @@ void prepare_model(Options& o) {
 void record_provenance(const Options& o) {
   std::ostringstream text;
   text << "Sentry native run\nMuJoCo " << mj_versionString() << "\n";
+  text << "physics_period_seconds: " << kSimulationPeriodSeconds << '\n';
   text << "configuration-mode: " << (o.experiment_file.empty() ? "baseline" : "experiment")
        << "\nconfiguration-source: embedded\n";
   if (!o.experiment_file.empty()) text << "experiment: " << o.experiment_file << '\n';

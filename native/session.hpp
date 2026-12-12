@@ -3,6 +3,7 @@
 
 #include "lidar.hpp"
 #include "nominal_geometry.hpp"
+#include "simulation/simulation_time.hpp"
 #include <array>
 #include <filesystem>
 #include <memory>
@@ -28,7 +29,6 @@ struct Config {
          fold_kd = 4, fold_limit = 15;
   double pitch_accel_limit = 40, wheel_torque_limit = 4.93, wheel_speed_limit = 52,
          wheel_derate_start = 45;
-  double contact_step = .0001;
   double max_acceleration = 2, max_angular_acceleration = 4;
   double rotor_min = 5, rotor_max = 11, rotor_step = 2.5, rotor_accel = 8, rotor_dwell_min = .25,
          rotor_dwell_max = .85, rotor_direction = -1;
