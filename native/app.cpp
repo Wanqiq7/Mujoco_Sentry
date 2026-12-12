@@ -302,11 +302,6 @@ void record_provenance(const Options& o) {
        << "\nprofile: " << o.move_profile << "\nduration: " << o.duration
        << "\nmove-duration: " << o.move_duration << "\ncamera: " << o.camera << "\nfps: " << o.fps
        << '\n';
-  auto executable = std::filesystem::canonical("/proc/self/exe").parent_path();
-  auto manifest = executable / "../share/sentry/provenance/control-sources.sha256";
-  if (!std::filesystem::exists(manifest)) manifest = executable / "control-sources.sha256";
-  std::ifstream sources(manifest);
-  text << "Control sources SHA256:\n" << sources.rdbuf();
   std::vector<std::filesystem::path> targets;
   if (!o.csv.empty()) targets.push_back(o.csv.string() + ".run.txt");
   if (!o.video.empty()) targets.push_back(o.video.string() + ".run.txt");

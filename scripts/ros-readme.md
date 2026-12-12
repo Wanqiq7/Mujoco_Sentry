@@ -162,7 +162,7 @@ profile enables this bounded compensation so a fixed world direction is not
 rotated by localization transport latency. Feedback older than the command
 timeout stops translation. Other profiles keep the adapter's existing default.
 
-`run.json`, `simulation.csv`, its `.run.txt` source manifest, sensor/config YAML,
+`run.json`, `simulation.csv`, its `.run.txt` run settings, sensor/config YAML,
 GICP and MPC CSV, ROS logs, and workspace audit snapshots stay within the output.
 CSV distinguishes requested, shaped-command and measured translation velocities.
 The public acceptance runner adds `trajectories.json`, action checks and aligned

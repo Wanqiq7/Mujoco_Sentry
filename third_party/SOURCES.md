@@ -3,16 +3,13 @@
 - MuJoCo C SDK 4.1.0 is resolved from `MUJOCO_ROOT`; installed binaries bundle
   its runtime shared library, independently of Python.
 - GLFW 3.4 is included as source from https://github.com/glfw/glfw at tag 3.4.
-- LibXR source is copied from the firmware checkout at commit
-  `5161373dbe6d9d9fb1904d90e0ebd4344a44047a` (including its local source state).
-- GUET-PLDX controllers are snapshots of the firmware's tracked authority
-  `tools/vendor/Gimbal`, `tools/vendor/Chassis`, and `tools/vendor/PowerControl`.
-  Their current byte hashes are generated as `build/control-sources.sha256`.
-  Changes belong in that authority, then are explicitly copied here and tested.
-- `-DPLDX_SOURCE_DIR=/path/to/PLDX_Template_mc02` selects development mode;
-  CMake prefers tracked vendor authority over generated module checkouts, records
-  the actual hashes, and directly compiles those headers. No XRobot generator is
-  invoked by this simulator's build.
+- `./build.bash` builds incrementally; `./build.bash --clean` resets the CMake
+  cache and rebuilds all targets. Set `PLDX_SOURCE_DIR` to a prepared firmware
+  checkout. CMake prints the selected paths and builds directly from that tree:
+  LibXR (including Eigen headers) from `Middlewares/Third_Party/LibXR`, shared
+  modules including Chassis from `Modules/GUET-PLDX/`. Gimbal (including PRBS)
+  remains an exception and prefers `tools/vendor/Gimbal` when present.
+  No Git or XRobot operation is required. Installed runs need no checkout.
 
 Other dependencies are the host TinyXML2, yaml-cpp, libpng, EGL/OpenGL and X11
 libraries. CMake's install step copies their resolved runtime dependency tree
