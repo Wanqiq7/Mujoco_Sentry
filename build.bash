@@ -49,7 +49,7 @@ firmware_dir=${PLDX_SOURCE_DIR:-"$HOME/Sentry/PLDX_Template_mc02"}
 mujoco_dir=${MUJOCO_ROOT:-"$HOME/.local/opt/mujoco-4.1.0"}
 
 [[ "$build_jobs" =~ ^[1-9][0-9]*$ ]] || fail 'BUILD_JOBS must be a positive integer.'
-[[ -r "$firmware_dir/User/RobotConfig/sentry.yaml" ]] || fail "Firmware config not found under $firmware_dir; set PLDX_SOURCE_DIR."
+[[ -d "$firmware_dir" ]] || fail "Firmware directory not found: $firmware_dir; set PLDX_SOURCE_DIR."
 [[ -r "$mujoco_dir/include/mujoco/mujoco.h" ]] || fail "MuJoCo SDK not found under $mujoco_dir; set MUJOCO_ROOT."
 
 ros_setup=${ROS_SETUP:-/opt/ros/jazzy/setup.bash}
@@ -77,14 +77,14 @@ if command -v ccache >/dev/null 2>&1; then
     cmake_args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
-# Never follow an output directory into another checkout during clean/install.
+# Output links may only alias a neighbouring file (e.g. installed library sonames).
 for path in "$build_dir" "$workspace_dir/dist" "$install_dir"; do
     [[ ! -L "$path" ]] || fail "Refusing symlinked output directory: $path"
 done
 for path in "$build_dir" "$install_dir"; do
     [[ -d "$path" ]] || continue
-    link=$(find "$path" -type l -xtype d -print -quit)
-    [[ -z "$link" ]] || fail "Refusing symlinked output directory: $link"
+    link=$(find "$path" -type l \( ! -xtype f -o -lname '*/*' \) -print -quit)
+    [[ -z "$link" ]] || fail "Unsafe build or installation symlink: $link"
 done
 
 build_args=(--parallel "$build_jobs")
