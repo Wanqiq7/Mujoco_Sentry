@@ -608,7 +608,11 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
     double wall = 0;
     double open_wall = 0, closed_wall = 0;
     int open_frames = 0, closed_frames = 0;
-    while (!glfwWindowShouldClose(w)) {
+    const auto finished = [&] {
+      return o.duration_set && !o.benchmark &&
+             std::llround(sim.data()->time * 1000) >= std::llround(o.duration * 1000);
+    };
+    while (!glfwWindowShouldClose(w) && !finished()) {
       glfwPollEvents();
       auto now = std::chrono::steady_clock::now();
       double dt = std::chrono::duration<double>(now - previous).count();
@@ -627,7 +631,7 @@ void viewer(Session& sim, const Options& o, Recorder& recorder) {
       }
       v.input();
       if (!v.paused) accumulated += std::min(dt, .1) * v.speed;
-      for (int i = 0; accumulated >= .001 && i < 1000; ++i) {
+      for (int i = 0; accumulated >= .001 && i < 1000 && !finished(); ++i) {
         if (o.move_profile != "none") {
           auto move = move_profile(o, sim.sample().time);
           sim.command(move[0], move[1]);

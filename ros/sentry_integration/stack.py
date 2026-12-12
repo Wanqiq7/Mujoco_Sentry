@@ -28,9 +28,9 @@ def start_stack(output, phase, world, simulator):
     try:
         while clock[0] < 4.0:
             if simulator.poll() is not None:
-                raise RuntimeError(
-                    "Simulator exited before localization initialization"
-                )
+                # A bounded run can finish before the localization warm-up.
+                # The owner propagates the simulator's actual exit status.
+                return None
             if time.monotonic() > deadline:
                 raise RuntimeError(
                     "Simulation did not reach the localization startup time"

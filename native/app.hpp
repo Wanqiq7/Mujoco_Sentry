@@ -11,7 +11,7 @@ struct Options {
   std::string move_profile = "none", mode = "dynamics", camera = "iso";
   double duration = 4.5, move_duration = 8, slope_angle = 0;
   int fps = 30, width = 1440, height = 900;
-  bool benchmark = false;
+  bool benchmark = false, duration_set = false;
   bool headless = false, generate_only = false, rebuild = false, full_mesh = false,
        follow_camera = true, check = false;
 };

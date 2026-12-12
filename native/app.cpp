@@ -210,9 +210,10 @@ Options options(int argc, char** argv) {
       o.camera = value();
     else if (key == "move-profile")
       o.move_profile = value();
-    else if (key == "duration")
+    else if (key == "duration") {
       o.duration = std::stod(value());
-    else if (key == "rate")
+      o.duration_set = true;
+    } else if (key == "rate")
       o.rate = std::stod(value());
     else if (key == "move-duration")
       o.move_duration = std::stod(value());

@@ -211,6 +211,8 @@ def run_epoch(args, simulation_args, output, control):
             if control["stop"]:
                 return 0
             raise RuntimeError("Simulator did not produce a fresh sensor contract")
+        if child.poll() is not None:
+            return child.returncode
         gimbal = subprocess.Popen(
             [sys.executable, str(Path(__file__).with_name("gimbal.py")), str(contract)],
             cwd=output,
