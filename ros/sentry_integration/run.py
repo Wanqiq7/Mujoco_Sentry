@@ -300,20 +300,17 @@ def main():
             )
         if args.navigation_prefix:
             args.navigation_prefix = args.navigation_prefix.resolve()
-        workspace = args.navigation_workspace or (
-            args.navigation_prefix.parent if args.navigation_prefix else None
-        )
-        if workspace is None:
-            raise RuntimeError(
-                "Use --navigation-workspace to audit a preconfigured ROS environment"
-            )
-        workspace = workspace.resolve()
-        if not (workspace / ".git").exists():
-            raise RuntimeError(
-                f"Navigation workspace is not a Git checkout: {workspace}"
-            )
+        if args.navigation_workspace:
+            workspace = args.navigation_workspace.resolve()
+            if not (workspace / ".git").exists():
+                raise RuntimeError(f"Navigation workspace is not a Git checkout: {workspace}")
+        else:
+            # A deployed prefix may have no checkout. Audit the installation
+            # itself, not its unrelated parent (e.g. all of /opt).
+            prefix = args.navigation_prefix
+            workspace = prefix.parent if (prefix.parent / ".git").exists() else prefix
         dependency_roots = [workspace]
-        if args.navigation_prefix:
+        if args.navigation_prefix and args.navigation_prefix != workspace:
             dependency_roots.append(args.navigation_prefix)
         for dependency in dependency_roots:
             if args.output == dependency or dependency in args.output.parents:

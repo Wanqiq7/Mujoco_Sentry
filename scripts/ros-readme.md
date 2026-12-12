@@ -51,12 +51,15 @@ cleans up RViz with the session and recreates it on reset. Without `--gui` or
 `--headless`, the launcher follows `gui.enabled` (default: true). Both the live
 window and `--rviz` require a desktop DISPLAY.
 
-`--navigation-workspace` can explicitly select the Git checkout to audit when
-an installation lives outside its checkout. `--preflight` performs dependency
-and read-only workspace checks without starting physics. The output directory
-must be outside both the navigation checkout and the selected installation.
-Use a fresh output directory per run. A complete file/content, nested Git and
-staging snapshot is compared on exit, including an installation outside its checkout.
+A deployed `--navigation-prefix` needs a working Jazzy installation, not a
+source checkout. Copy a self-contained navigation install, not symlinks back to
+a development machine. `--preflight` checks dependencies without starting physics.
+Use a fresh `--output` directory outside the prefix and any audited checkout.
+
+The launcher compares the installation before and after each run. If the
+prefix is directly inside a Git checkout, it also audits that workspace,
+including nested repositories and staging state. Use `--navigation-workspace`
+to explicitly select a checkout elsewhere; an invalid checkout is an error.
 
 Phases are `bridge` (physics, sensors, joint adapter), `lio` (adds real
 Point-LIO), `navigation` (adds navigation without automatic folding), and `full`
@@ -195,7 +198,7 @@ posture, tunnel_physics, tunnel, rmuc_navigation, rmuc_tunnel, lifecycle,
 missing_joints, missing_lio and rmuc_lifecycle. Run heavy RMUC scenarios sequentially for
 reproducible timing. The navigation checkout audit must remain unchanged.
 
-Common startup errors identify the missing navigation checkout/setup file,
+Common startup errors identify the missing navigation setup file,
 message package, Point-LIO component/library, or Warp Python/CUDA dependency.
 Run `--preflight` to check the selected navigation installation. A Warp startup
 failure exits with its diagnostic and does not switch backends. Install/build
