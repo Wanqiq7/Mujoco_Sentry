@@ -1,10 +1,10 @@
 #include "app.hpp"
+#include "app/runtime_number.hpp"
 #include "model.hpp"
 
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
-#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -218,12 +218,9 @@ Options options(int argc, char** argv) {
       o.duration = std::stod(value());
       o.duration_set = true;
     } else if (key == "rate") {
-      const auto text = value();
-      const auto end = text.data() + text.size();
-      const auto result = std::from_chars(text.data(), end, o.rate);
-      if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(o.rate) || o.rate < 0)
+      o.rate = finite_number<double>(value());
+      if (!o.rate || *o.rate < 0)
         throw std::runtime_error("--rate must be finite and nonnegative (0 = unlimited)");
-      o.rate_set = true;
     } else if (key == "move-duration")
       o.move_duration = std::stod(value());
     else if (key == "slope-angle")
@@ -361,7 +358,7 @@ Recorder::Recorder(const std::filesystem::path& path) {
   file_ << std::setprecision(12);
 }
 void Recorder::append(const Sample& s) {
-  if (!file_.is_open() || std::llround(s.time * 1000) % 5) return;
+  if (!file_.is_open() || simulation_steps(s.time) % 5) return;
   file_ << s.time << ',' << s.cmd_vx << ',' << s.cmd_vy << ',' << s.vx << ',' << s.vy << ','
         << std::hypot(s.cmd_vx - s.vx, s.cmd_vy - s.vy) << ',' << s.roll * 180 / M_PI << ','
         << s.tilt * 180 / M_PI;

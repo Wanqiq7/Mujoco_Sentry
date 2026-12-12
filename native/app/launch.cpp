@@ -2,7 +2,6 @@
 #include <yaml-cpp/yaml.h>
 
 #include <cerrno>
-#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -14,6 +13,8 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#include "runtime_number.hpp"
 
 namespace fs = std::filesystem;
 
@@ -56,6 +57,7 @@ const std::set<std::string_view> value_options = {"--assets",
                                                   "--mu-lat",
                                                   "--referee-power-w",
                                                   "--referee-buffer-j",
+                                                  "--rate",
                                                   "--navigation-prefix",
                                                   "--navigation-workspace",
                                                   "--output",
@@ -68,12 +70,16 @@ void help() {
                "  --launch-config YAML  Startup settings (gui.enabled, navigation.enabled, "
                "experiment.enabled, duration)\n"
                "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
-               "  --rate FACTOR         0 = unlimited, 1 = real time (headless standalone defaults to 0)\n"
+               "  --rate FACTOR         0 = unlimited, 1 = real time (headless standalone defaults "
+               "to 0)\n"
                "Window: Space pause/resume, N single step, ,/. slower/faster, U unlimited/1x.\n"
+               "Experiment: set experiment.enabled to true to read nominal-wheel-radius (metres)\n"
+               "from experiment.yaml next to the selected startup file. Off by default.\n"
                "Command-line options override the selected files for this run only.\n"
                "Additional runtime options:\n";
   for (auto name : switches) std::cout << "  " << name << '\n';
-  for (auto name : value_options) std::cout << "  " << name << " VALUE\n";
+  for (auto name : value_options)
+    if (name != "--rate") std::cout << "  " << name << " VALUE\n";
 }
 
 fs::path config_path(const fs::path& path) {
@@ -110,10 +116,8 @@ std::optional<std::string> experiment_radius(const fs::path& path) try {
                               value.Tag() != "tag:yaml.org,2002:int"))
       throw std::runtime_error(key + ": expected a number in metres");
     radius = value.Scalar();
-    float metres;
-    const auto end = radius->data() + radius->size();
-    const auto result = std::from_chars(radius->data(), end, metres);
-    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(metres) || metres <= 0)
+    const auto metres = sentry::finite_number<float>(*radius);
+    if (!metres || *metres <= 0)
       throw std::runtime_error(key + ": expected a positive finite number in metres");
   }
   return radius;
@@ -130,15 +134,18 @@ void check_outputs(const std::vector<std::string>& arguments, const fs::path& la
       if (arguments[i] == "--output") directory = arguments[i + 1];
   }
   auto check = [&](const fs::path& path) {
-    if (path.lexically_normal() == experiment ||
+    std::error_code ignored;
+    if (fs::absolute(path).lexically_normal() == experiment ||
         (fs::exists(path) && (fs::equivalent(path, launch) || fs::equivalent(path, simulation) ||
-                              (fs::exists(experiment) && fs::equivalent(path, experiment)))))
+                              fs::equivalent(path, experiment, ignored))))
       throw std::runtime_error("Output would overwrite configuration: " + path.string());
   };
   if (navigation && !directory.empty()) {
-    check(directory / "simulation.csv");
-    check(directory / "simulation.csv.run.txt");
-    check(directory / "sentry.xml");
+    for (const auto* output :
+         {"simulation.csv", "simulation.csv.run.txt", "sentry.xml", "sensor-contract.yaml",
+          "point-lio.yaml", "run.json", "navigation-before.json", "navigation-after.json",
+          "audit-result.json", "lifecycle.json"})
+      check(directory / output);
   }
   for (size_t i = 0; i < arguments.size(); ++i) {
     const auto& key = arguments[i];
@@ -181,7 +188,7 @@ int main(int argc, char** argv) try {
       duration = value();
     else if (switches.contains(argument))
       arguments.emplace_back(argument);
-    else if (argument == "--rate" || value_options.contains(argument)) {
+    else if (value_options.contains(argument)) {
       arguments.emplace_back(argument);
       arguments.push_back(value());
     } else {
@@ -214,11 +221,8 @@ int main(int argc, char** argv) try {
     if (radius) arguments.insert(arguments.end(), {"--nominal-wheel-radius", *radius});
   }
   if (duration) {
-    double seconds;
-    const auto end = duration->data() + duration->size();
-    const auto result = std::from_chars(duration->data(), end, seconds);
-    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(seconds) ||
-        seconds < .001 || seconds > std::numeric_limits<int>::max() / 1000.)
+    const auto seconds = sentry::finite_number<double>(*duration);
+    if (!seconds || *seconds < .001 || *seconds > std::numeric_limits<int>::max() / 1000.)
       throw std::runtime_error("Invalid duration in seconds: " + *duration);
     arguments.insert(arguments.end(), {"--duration", *duration});
   }

@@ -113,19 +113,16 @@ struct RosView::Impl {
     if (follow)
       for (int i = 0; i < 3; ++i) camera.lookat[i] += sim.data()->qpos[i] - previous_position[i];
     for (int i = 0; i < 3; ++i) previous_position[i] = sim.data()->qpos[i];
-    char title[160];
-    std::snprintf(title, sizeof(title),
-                  "Sentry MuJoCo | ROS | t=%.3f steps=%lld %s rate=%.3g",
-                  sim.data()->time, simulation_steps(sim.data()->time),
-                  playback.paused() ? "Paused" : "Running", playback.rate());
-    glfwSetWindowTitle(window, title);
+    auto title = "Sentry MuJoCo | ROS | " + playback_status(playback, sim.data()->time);
+    glfwSetWindowTitle(window, title.c_str());
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
     if (width <= 0 || height <= 0) return true;
     mjv_updateScene(sim.model(), sim.data(), &visual, nullptr, &camera, mjCAT_ALL, &scene);
     mjr_render({0, 0, width, height}, &scene, &context);
     mjr_overlay(mjFONT_NORMAL, mjGRID_TOPLEFT, {0, 0, width, height},
-                "ROS simulation\nSpace: pause/resume   N: step   R: reset\n, / .: speed   U: unlimited/1x   V: follow/map\n"
+                "ROS simulation\nSpace: pause/resume   N: step   R: reset\n"
+                ", / .: speed   U: unlimited/1x   V: follow/map\n"
                 "Drag: orbit   Right drag: pan   Scroll: zoom   Esc: exit",
                 "", &context);
     glfwSwapBuffers(window);

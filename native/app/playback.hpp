@@ -11,18 +11,19 @@ namespace sentry {
 // Wall time schedules fixed steps; it never advances the simulation clock directly.
 class Playback {
  public:
-  explicit Playback(double rate) : rate_(rate) { restart(); }
+  explicit Playback(double rate) : rate_(rate) { reset_pacing(); }
 
   bool paused() const { return paused_; }
+  bool unlimited() const { return rate_ == 0; }
   double rate() const { return rate_; }
-  void restart() {
+  void reset_pacing() {
     pending_ = 0;
     rebase();
   }
   void pause(bool paused) {
     if (paused_ == paused) return;
     paused_ = paused;
-    restart();
+    reset_pacing();
   }
   void step() {
     if (paused_) ++pending_;
@@ -39,7 +40,7 @@ class Playback {
       --pending_;
       return true;
     }
-    if (!rate_) return true;
+    if (unlimited()) return true;
     const Time now = Clock::now();
     if (now < next_) return false;
     // Limit catch-up after a slow render or a stalled host.
@@ -58,7 +59,7 @@ class Playback {
   using Seconds = std::chrono::duration<double>;
   using Time = std::chrono::time_point<Clock, Seconds>;
   void rebase() {
-    interval_ = Seconds(rate_ ? kSimulationPeriodSeconds / rate_ : 0);
+    interval_ = Seconds(unlimited() ? 0 : kSimulationPeriodSeconds / rate_);
     next_ = Clock::now() + interval_;
   }
   double rate_;

@@ -24,6 +24,8 @@ def start_stack(output, phase, world, simulator):
         lambda m: clock.__setitem__(0, m.clock.sec + m.clock.nanosec * 1e-9),
         10,
     )
+    # A paused (or very slow) simulator can legitimately take arbitrarily
+    # long to warm up. Only time out a missing clock publisher.
     deadline = time.monotonic() + 300
     try:
         while clock[0] < 4.0:
@@ -32,9 +34,9 @@ def start_stack(output, phase, world, simulator):
                 # The owner propagates the simulator's actual exit status.
                 return None
             if time.monotonic() > deadline:
-                raise RuntimeError(
-                    "Simulation did not reach the localization startup time"
-                )
+                if not observer.count_publishers("/clock"):
+                    raise RuntimeError("Simulation clock publisher is missing")
+                deadline = time.monotonic() + 300
             rclpy.spin_once(observer, timeout_sec=0.1)
     finally:
         observer.destroy_node()

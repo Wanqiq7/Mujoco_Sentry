@@ -1,12 +1,12 @@
 #pragma once
 #include <fstream>
+#include <optional>
 #include <string>
 
 #include "session.hpp"
 namespace sentry {
 struct Options {
-  double rate = 1.;
-  bool rate_set = false;
+  std::optional<double> rate;
   Config config;
   std::filesystem::path experiment_file;
   std::filesystem::path assets, model_dir, xml, csv, snapshot_dir, video, config_file, lidar_ply, scene;

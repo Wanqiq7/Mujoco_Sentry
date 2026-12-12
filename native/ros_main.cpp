@@ -33,7 +33,7 @@ int main(int argc, char** argv) try {
   options.config.lidar_segments = 10;
   auto node = std::make_shared<rclcpp::Node>("sentry_mujoco");
   bool reset = false;
-  sentry::Playback playback(options.rate);
+  sentry::Playback playback(options.rate.value_or(1.));
   auto clock = node->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 10);
   auto truth = node->create_publisher<nav_msgs::msg::Odometry>("/sim/ground_truth/odom", 100);
   auto contact_count = node->create_publisher<std_msgs::msg::UInt32>("/sim/contact_count", 100);
@@ -90,7 +90,7 @@ int main(int argc, char** argv) try {
   if (!options.headless)
     view = std::make_unique<sentry::RosView>(sim, playback, options.width, options.height);
   const auto started = std::chrono::steady_clock::now();
-  playback.restart();
+  playback.reset_pacing();
   for (int64_t tick = 0; rclcpp::ok() && tick < sentry::simulation_steps(options.duration);) {
     rclcpp::spin_some(node);
     if (view && !view->update(reset)) break;

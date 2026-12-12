@@ -180,8 +180,6 @@ def run_epoch(args, simulation_args, output, control):
         str(binary),
         *([] if args.gui else ["--headless"]),
         *([] if "--duration" in simulation_args else ["--duration", "3600"]),
-        "--fold-kp",
-        "250",
         "--csv",
         str(output / "simulation.csv"),
         *defaults,
