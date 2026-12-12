@@ -256,7 +256,9 @@ def main():
     parser.add_argument("--navigation-prefix", type=Path)
     parser.add_argument("--navigation-workspace", type=Path)
     parser.add_argument("--binary", type=Path)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--output", type=Path, help="Run directory (default: output/navigation-<timestamp>)"
+    )
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument(
         "--gui", action="store_true", help="Show the live MuJoCo window"
@@ -265,7 +267,7 @@ def main():
         "--rviz", action="store_true", help="Open RViz with navigation displays"
     )
     parser.add_argument(
-        "--phase", choices=("bridge", "lio", "navigation", "full"), default="bridge"
+        "--phase", choices=("bridge", "lio", "navigation", "full"), default="full"
     )
     parser.add_argument(
         "--world", choices=("simple", "simple-tunnel", "rmuc-2026"), default="simple"
@@ -274,7 +276,12 @@ def main():
     try:
         if (args.gui or args.rviz) and not os.environ.get("DISPLAY"):
             raise RuntimeError("--gui/--rviz requires a desktop DISPLAY")
-        args.output = args.output.resolve()
+        args.output = (args.output or Path(f"output/navigation-{time.time_ns()}")).resolve()
+        if args.navigation_prefix is None and args.navigation_workspace is None:
+            args.navigation_prefix = Path(
+                os.environ.get("NAVIGATION_PREFIX")
+                or Path.home() / "Sentry/navi_minco_bit_jazzy/install"
+            )
         if args.navigation_prefix:
             args.navigation_prefix = args.navigation_prefix.resolve()
         workspace = args.navigation_workspace or (
