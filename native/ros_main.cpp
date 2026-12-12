@@ -143,7 +143,7 @@ int main(int argc, char** argv) try {
             << " achieved rate=" << sim.sample().time / wall << " requested rate=" << playback.rate()
             << " steps=" << sentry::simulation_steps(sim.sample().time) << '\n';
   rclcpp::shutdown();
-  return reset ? 75 : 0;
+  return reset ? sentry::kResetRequested : 0;
 } catch (const std::exception& error) {
   std::cerr << "sentry-ros: " << error.what() << '\n';
   if (rclcpp::ok()) rclcpp::shutdown();

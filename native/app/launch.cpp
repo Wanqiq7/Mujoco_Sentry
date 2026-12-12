@@ -145,8 +145,8 @@ void check_outputs(const std::vector<std::string>& arguments, const fs::path& la
   if (navigation && !directory.empty()) {
     for (const auto* output :
          {"simulation.csv", "simulation.csv.run.txt", "sentry.xml", "sensor-contract.yaml",
-          "point-lio.yaml", "run.json", "navigation-before.json", "navigation-after.json",
-          "audit-result.json", "lifecycle.json"})
+          "point-lio.yaml", "navigation.yaml", "gicp.yaml", "map.yaml", "run.json",
+          "navigation-before.json", "navigation-after.json", "audit-result.json", "lifecycle.json"})
       check(directory / output);
   }
   for (size_t i = 0; i < arguments.size(); ++i) {

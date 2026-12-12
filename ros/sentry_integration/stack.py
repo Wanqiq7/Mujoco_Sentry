@@ -1,15 +1,15 @@
 """Configure installed navigation nodes using only public parameters."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
 import time
 
 import yaml
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
 
 
-def start_stack(output, phase, world, simulator):
+def start_stack(output, phase, world, simulator, navigation_fd):
     # Like the upstream entry, allow real contacts to settle before IMU bias
     # initialization. Wait on the actual simulation clock, not elapsed wall time.
     import rclpy
@@ -42,8 +42,8 @@ def start_stack(output, phase, world, simulator):
         observer.destroy_node()
         rclpy.shutdown()
     contract = yaml.safe_load((output / "sensor-contract.yaml").read_text())
-    share = Path(get_package_share_directory("sentry_simulation"))
-    params = yaml.safe_load((share / "config/point_lio_sim.yaml").read_text())
+    templates = json.loads(Path(f"/proc/self/fd/{navigation_fd}").read_text())
+    params = yaml.safe_load(templates["point_lio_sim.yaml"])
     lio = params["/**"]["ros__parameters"]
     geometry = {
         key: [float(v) for v in value] if isinstance(value, list) else float(value)
@@ -64,8 +64,9 @@ def start_stack(output, phase, world, simulator):
     file.write_text(yaml.safe_dump(params))
     script = Path(__file__).resolve().parents[1] / "navigation.launch.py"
     return subprocess.Popen(
-        [os.sys.executable, str(script), str(output), phase, world],
+        [os.sys.executable, str(script), str(output), phase, world, str(navigation_fd)],
         cwd=output,
+        pass_fds=(navigation_fd,),
         env=os.environ,
         start_new_session=True,
     )

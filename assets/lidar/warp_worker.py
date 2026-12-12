@@ -30,7 +30,12 @@ def main():
     device = wp.get_device("cuda:0")
     if not device.is_cuda:
         raise RuntimeError("MID360 requires a CUDA GPU; CPU fallback is disabled")
-    model = mujoco.MjModel.from_xml_path(sys.argv[1])
+    source = sys.argv[1]
+    model = (
+        mujoco.MjModel.from_binary_path(source[4:])
+        if source.startswith("mjb:")
+        else mujoco.MjModel.from_xml_path(source)
+    )
     data = mujoco.MjData(model)
     site = model.site("mid360_site")
     angles = np.load(sys.argv[2])

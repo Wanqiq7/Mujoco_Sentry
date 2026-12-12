@@ -88,10 +88,11 @@ ros2 topic pub --once /sim/reset std_msgs/msg/Empty '{}'
 Ctrl-C stops the owned process groups. Reset ends the current native process and
 all owned consumers, then starts a fresh epoch in `epoch-001`, etc. Localization,
 TF buffers, actuator commands, random state and partially collected scans are
-recreated. Reset uses the launch settings, simulation configuration and experiment
-values captured at startup, even if the YAML files have changed. Exit and run
-`bin/sentry-sim` again to load edits. `lifecycle.json` records the epochs. The launcher does not stop other
-ROS processes; choose a dedicated `ROS_DOMAIN_ID` for concurrent sessions.
+recreated. Reset reuses the compiled world, launch settings, simulation and
+experiment values, and navigation parameter templates captured at startup.
+Exit and run `bin/sentry-sim` again to load edits. `lifecycle.json` records the
+epochs. The launcher does not stop other ROS processes or replay their inputs.
+Use a dedicated `ROS_DOMAIN_ID` and control message timing when comparing runs.
 
 `/sim/cmd_vel` is a `geometry_msgs/Twist` in `base_link`. `/sim/motion_mode`
 selects `navigation` or `rotor`. The native entry exclusively owns this session's

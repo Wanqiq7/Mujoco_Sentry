@@ -1,3 +1,4 @@
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -14,8 +15,6 @@
 #include "model.hpp"
 
 namespace {
-constexpr int kReset = 75;  // Same reset request as the ROS process owner.
-
 // Fork only from the single-threaded startup state, before creating a Session,
 // a window or sensor workers. The owner keeps the parsed options, generated
 // model and recording open; no mutable simulation state survives an epoch.
@@ -33,7 +32,7 @@ std::optional<int> supervise_desktop() {
       if (errno != EINTR) throw std::system_error(errno, std::generic_category(), "waitpid");
     }
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-    if (WEXITSTATUS(status) != kReset) return WEXITSTATUS(status);
+    if (WEXITSTATUS(status) != sentry::kResetRequested) return WEXITSTATUS(status);
     std::cerr << "[reset] Starting a fresh session with the original configuration\n";
   }
 }
@@ -67,18 +66,26 @@ int main(int argc, char** argv) try {
   }
   sentry::record_provenance(o);
   sentry::Recorder recorder(o.csv);
-  if (!o.headless && o.snapshot_dir.empty() && o.video.empty()) {
+  const bool media = !o.snapshot_dir.empty() || !o.video.empty();
+  const bool desktop = !o.headless && !media;
+  if (desktop) {
+    // This descriptor lives until the supervisor exits and is never inherited by exec.
+    o.config.startup_model.fd = memfd_create("startup.mjb", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (o.config.startup_model.fd < 0)
+      throw std::system_error(errno, std::generic_category(), "Cannot allocate startup model");
     if (const auto result = supervise_desktop()) return *result;
+    o.resuming = o.config.startup_model.ready();
     cleanup.keep = true;  // Only the owner removes the temporary model.
   }
   sentry::Session sim(o.xml, o.config);
   if (o.slope_angle) sim.place_on_slope(o.slope_angle);
   const double initial_x = sim.sample().x;
   auto start = std::chrono::steady_clock::now();
-  if (!o.snapshot_dir.empty() || !o.video.empty())
+  if (media)
     sentry::media(sim, o, recorder);
-  else if (!o.headless) {
-    if (sentry::viewer(sim, o, recorder)) return kReset;
+  else if (desktop) {
+    if (sentry::viewer(sim, o, recorder) == sentry::ViewerExit::Reset)
+      return sentry::kResetRequested;
   } else {
     double st = 0, sx = 0, stt = 0, stx = 0;
     int n = 0;

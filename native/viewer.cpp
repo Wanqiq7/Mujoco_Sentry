@@ -530,7 +530,7 @@ void png(const std::filesystem::path& path, const std::vector<unsigned char>& pi
     throw std::runtime_error("PNG write failed: " + std::string(image.message));
 }
 }  // namespace
-bool viewer(Session& sim, const Options& o, Recorder& recorder) {
+ViewerExit viewer(Session& sim, const Options& o, Recorder& recorder) {
   glfwSetErrorCallback([](int, const char* error) { std::cerr << "GLFW: " << error << '\n'; });
   if (!glfwInit())
     throw std::runtime_error(
@@ -544,12 +544,12 @@ bool viewer(Session& sim, const Options& o, Recorder& recorder) {
   glfwMakeContextCurrent(w);
   glfwSwapInterval(0);
   std::cerr << "OpenGL renderer: " << glGetString(GL_RENDERER) << '\n';
-  bool reset = false;
+  ViewerExit result = ViewerExit::Closed;
   {
     View v(sim, o);
     v.window = w;
     // Keys held across a reset are not commands in the new session.
-    v.suppressed = v.physical_keys();
+    if (o.resuming) v.suppressed = v.physical_keys();
     glfwSetWindowUserPointer(w, &v);
     glfwSetKeyCallback(w, [](GLFWwindow* w, int key, int, int action, int) {
       auto& view = *static_cast<View*>(glfwGetWindowUserPointer(w));
@@ -603,6 +603,9 @@ bool viewer(Session& sim, const Options& o, Recorder& recorder) {
       if (l || r)
         mjv_moveCamera(v.sim.model(), r ? mjMOUSE_MOVE_V : mjMOUSE_ROTATE_V, dx, dy, &v.camera);
     });
+    // Show the initial frame before any step or wall-time accumulation.
+    v.draw();
+    glfwSwapBuffers(w);
     auto previous = std::chrono::steady_clock::now();
     v.playback.reset_pacing();
     int frames = 0;
@@ -616,7 +619,7 @@ bool viewer(Session& sim, const Options& o, Recorder& recorder) {
     while (!glfwWindowShouldClose(w) && !finished()) {
       glfwPollEvents();
       if (v.reset_requested) {
-        reset = true;
+        result = ViewerExit::Reset;
         break;
       }
       auto now = std::chrono::steady_clock::now();
@@ -656,7 +659,7 @@ bool viewer(Session& sim, const Options& o, Recorder& recorder) {
   }
   glfwDestroyWindow(w);
   glfwTerminate();
-  return reset;
+  return result;
 }
 void media(Session& sim, const Options& o, Recorder& recorder) {
   Offscreen offscreen(o.width, o.height);

@@ -13,7 +13,7 @@ struct Options {
   std::string move_profile = "none", mode = "dynamics", camera = "iso";
   double duration = 4.5, move_duration = 8, slope_angle = 0;
   int fps = 30, width = 1440, height = 900;
-  bool benchmark = false, duration_set = false;
+  bool benchmark = false, duration_set = false, resuming = false;
   bool headless = false, generate_only = false, rebuild = false, full_mesh = false,
        follow_camera = true, check = false;
 };
@@ -29,7 +29,9 @@ class Recorder {
  private:
   std::ofstream file_;
 };
-// True requests a new session with the original startup options.
-bool viewer(Session&, const Options&, Recorder&);
+// Private child-to-owner protocol, also consumed by the ROS launcher.
+inline constexpr int kResetRequested = 75;
+enum class ViewerExit { Closed, Reset };
+ViewerExit viewer(Session&, const Options&, Recorder&);
 void media(Session&, const Options&, Recorder&);
 }  // namespace sentry

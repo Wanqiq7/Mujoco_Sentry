@@ -1,5 +1,6 @@
 """MuJoCo-owned launch: installed consumers, no Gazebo or hardware drivers."""
 
+import json
 from pathlib import Path
 import sys
 import yaml
@@ -48,10 +49,9 @@ def stop_on_unexpected_exit(reason):
     return on_exit
 
 
-def build(output, phase, world):
+def build(output, phase, world, templates):
     contract = yaml.safe_load((output / "sensor-contract.yaml").read_text())
     assets = Path(contract["reference_urdf"]).parent.parent
-    simulation_share = Path(get_package_share_directory("sentry_simulation"))
     lio = ComposableNode(
         package="point_lio",
         plugin="point_lio::LaserMappingNode",
@@ -62,8 +62,11 @@ def build(output, phase, world):
     actions = [SetUseSimTime(True)]
     if world == "rmuc-2026":
         resource = assets / "worlds/rmuc-2026"
-        map_file = resource / "map.yaml"
-        params = yaml.safe_load((simulation_share / "config/gicp_sim.yaml").read_text())
+        map_file = output / "map.yaml"
+        metadata = yaml.safe_load(templates["map.yaml"])
+        metadata["image"] = str(resource / metadata["image"])
+        map_file.write_text(yaml.safe_dump(metadata))
+        params = yaml.safe_load(templates["gicp_sim.yaml"])
         gicp = params["gicp_relocalization_node"]["ros__parameters"]
         pose = [
             *map(float, contract["origin_xyz"]),
@@ -110,7 +113,7 @@ def build(output, phase, world):
     parameters = output / "point-lio.yaml"
     if phase in ("navigation", "full"):
         share = Path(get_package_share_directory("navi2"))
-        params = yaml.safe_load((share / "params/sentry1.yaml").read_text())
+        params = yaml.safe_load(templates["sentry1.yaml"])
 
         def configure(value):
             if isinstance(value, dict):
@@ -173,7 +176,7 @@ def build(output, phase, world):
                 ]
             )
             world_config = (
-                yaml.safe_load((resource / "world.yaml").read_text())
+                yaml.safe_load(templates["world.yaml"])
                 if world == "rmuc-2026"
                 else {
                     "tunnel_passage_speed": 0.25,
@@ -323,8 +326,9 @@ def create_simple_map(output):
 
 
 if __name__ == "__main__":
+    templates = json.loads(Path(f"/proc/self/fd/{sys.argv[4]}").read_text())
     service = LaunchService()
     service.include_launch_description(
-        build(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+        build(Path(sys.argv[1]), sys.argv[2], sys.argv[3], templates)
     )
     raise SystemExit(service.run())

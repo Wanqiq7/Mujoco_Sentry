@@ -154,7 +154,9 @@ Options options(int argc, char** argv) {
       o.config.*fields.at(key) = std::stod(value());
       continue;
     }
-    if (key == "experiment-file")
+    if (key == "startup-model-fd")
+      o.config.startup_model.fd = std::stoi(value());
+    else if (key == "experiment-file")
       o.experiment_file = value();
     else if (key == "nominal-wheel-radius")
       o.config.nominal_wheel_radius = std::stod(value());
@@ -286,6 +288,7 @@ Options options(int argc, char** argv) {
 }
 void prepare_model(Options& o) {
   if (o.slope_angle) o.config.main_deg = o.slope_angle;
+  if (o.config.startup_model.ready()) return;
   Terrain terrain{o.config.ramp_start, o.config.ramp_y, o.config.ramp_width,
                   o.config.gentle_length, o.config.main_length, o.config.platform_length,
                   o.config.gentle_deg, o.config.main_deg};

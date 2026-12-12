@@ -104,9 +104,7 @@ struct Session::Impl {
   bool static_scene = false;
   uint64_t ticks = 0;
   Impl(const std::filesystem::path& file, const Config& cfg) : config(cfg) {
-    char error[2048]{};
-    model.reset(mj_loadXML(file.c_str(), nullptr, error, sizeof(error)));
-    if (!model) throw std::runtime_error(error);
+    model = cfg.startup_model.load(file);
     scene_contact = mj_name2id(model.get(), mjOBJ_NUMERIC, "sentry_scene") >= 0;
     int terrain_id = mj_name2id(model.get(), mjOBJ_NUMERIC, "sentry_terrain");
     const double terrain[] = {cfg.ramp_start,    cfg.ramp_y,      cfg.ramp_width,
@@ -443,9 +441,12 @@ struct Session::Impl {
 Session::Session(const std::filesystem::path& model, const Config& config)
     : impl_(std::make_unique<Impl>(model, config)) {
   if (config.lidar_enabled) {
+    const auto source = config.startup_model.ready()
+                            ? std::filesystem::path("mjb:" + config.startup_model.path())
+                            : model;
     impl_->lidar = std::make_unique<Mid360>(impl_->model.get(), config.lidar_pattern,
-                                               config.lidar_backend, model, config.lidar_python,
-                                               config.lidar_worker, config.lidar_segments);
+                                           config.lidar_backend, source, config.lidar_python,
+                                           config.lidar_worker, config.lidar_segments);
     impl_->lidar->update(impl_->model.get(), impl_->data.get());
   }
 }

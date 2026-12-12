@@ -1,15 +1,15 @@
 import argparse
-from contextlib import contextmanager
-import fcntl
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
 import time
 
 from .audit import compare, save, snapshot
+from .startup import startup_inputs
+
+RESET_REQUESTED = 75
 
 
 def configure_environment(prefix):
@@ -147,28 +147,7 @@ def stop_process(process, sig=signal.SIGINT):
         process.wait()
 
 
-@contextmanager
-def startup_config(arguments):
-    # The launcher has already resolved the launch switches and experiment
-    # values. Pin the remaining YAML before the first process starts, so every
-    # epoch parses the same bytes even if the source is replaced or deleted.
-    if "--config" not in arguments:
-        raise RuntimeError("Missing simulation configuration; use sentry-sim")
-    source = Path(arguments[arguments.index("--config") + 1])
-    fd = os.memfd_create("simulation.yaml", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
-    with os.fdopen(fd, "wb") as snapshot:
-        with source.open("rb") as stream:
-            shutil.copyfileobj(stream, snapshot)
-        snapshot.flush()
-        fcntl.fcntl(
-            fd,
-            fcntl.F_ADD_SEALS,
-            fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK,
-        )
-        yield fd
-
-
-def run_epoch(args, simulation_args, output, control, config_fd):
+def run_epoch(args, simulation_args, output, control, inputs):
     output.mkdir(parents=True, exist_ok=True)
     os.environ.update(
         ROS_LOG_DIR=str(output / "ros-log"),
@@ -200,8 +179,7 @@ def run_epoch(args, simulation_args, output, control, config_fd):
             if key not in simulation_args:
                 defaults += [key, value]
     # Keep application defaults ahead of an optional trailing --ros-args block.
-    command = [
-        str(binary),
+    options = [
         *([] if args.gui else ["--headless"]),
         *([] if "--duration" in simulation_args else ["--duration", "3600"]),
         "--csv",
@@ -212,7 +190,7 @@ def run_epoch(args, simulation_args, output, control, config_fd):
     save(
         output / "run.json",
         {
-            "command": command,
+            "command": [str(binary), "--config", str(args.config), *options],
             "ros_distro": "jazzy",
             "phase": args.phase,
             "world": args.world,
@@ -221,9 +199,16 @@ def run_epoch(args, simulation_args, output, control, config_fd):
     stack = gimbal = rviz = None
     born = time.time_ns()
     # Keep the source path in run.json; only the native child needs the fd.
-    command[command.index("--config") + 1] = f"/proc/self/fd/{config_fd}"
     child = subprocess.Popen(
-        command, cwd=output, start_new_session=True, pass_fds=(config_fd,)
+        [
+            str(binary),
+            "--config", f"/proc/self/fd/{inputs.simulation}",
+            "--startup-model-fd", str(inputs.model),
+            *options,
+        ],
+        cwd=output,
+        start_new_session=True,
+        pass_fds=(inputs.simulation, inputs.model),
     )
     control["child"] = child
     try:
@@ -252,7 +237,7 @@ def run_epoch(args, simulation_args, output, control, config_fd):
             from .stack import start_stack
 
             try:
-                stack = start_stack(output, args.phase, args.world, child)
+                stack = start_stack(output, args.phase, args.world, child, inputs.navigation)
             except RuntimeError:
                 if control["stop"]:
                     return 0
@@ -278,6 +263,11 @@ def run_epoch(args, simulation_args, output, control, config_fd):
 def main():
     parser = argparse.ArgumentParser(
         description="Optional MuJoCo / ROS 2 Jazzy integration"
+    )
+    # The packaged integration check invokes this entry without the public launcher.
+    parser.add_argument(
+        "--config", "--sentry-yaml", type=Path,
+        default=Path(sys.argv[0]).resolve().parents[1] / "share/sentry/config/simulation.yaml",
     )
     parser.add_argument("--navigation-prefix", type=Path)
     parser.add_argument("--navigation-workspace", type=Path)
@@ -358,7 +348,7 @@ def main():
         epoch = 0
         try:
             if not args.preflight:
-                with startup_config(simulation_args) as config_fd:
+                with startup_inputs(args, simulation_args) as inputs:
                     while True:
                         output = (
                             args.output
@@ -366,9 +356,9 @@ def main():
                             else args.output / f"epoch-{epoch:03d}"
                         )
                         result = run_epoch(
-                            args, simulation_args, output, control, config_fd
+                            args, simulation_args, output, control, inputs
                         )
-                        if result != 75 or control["stop"]:
+                        if result != RESET_REQUESTED or control["stop"]:
                             break
                         epoch += 1
                         print(
