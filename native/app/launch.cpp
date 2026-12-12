@@ -1,0 +1,176 @@
+#include <unistd.h>
+#include <yaml-cpp/yaml.h>
+
+#include <cerrno>
+#include <charconv>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+// Only runtime options cross the public boundary. The internal simulator also
+// accepts controller tuning parameters, which must not become launch options.
+const std::set<std::string_view> flags = {
+    "--lidar", "--no-lidar",      "--generate-only",  "--rebuild-xml", "--full-mesh", "--benchmark",
+    "--check", "--no-follow-cam", "--variable-rotor", "--gamepad",     "--preflight", "--rviz"};
+const std::set<std::string_view> options = {"--assets",
+                                            "--model-dir",
+                                            "--xml",
+                                            "--scene",
+                                            "--wheel-contact",
+                                            "--mode",
+                                            "--csv",
+                                            "--snapshot-dir",
+                                            "--render-video",
+                                            "--camera",
+                                            "--width",
+                                            "--height",
+                                            "--fps",
+                                            "--lidar-backend",
+                                            "--lidar-python",
+                                            "--lidar-ply",
+                                            "--spawn-x",
+                                            "--spawn-y",
+                                            "--spawn-z",
+                                            "--spawn-yaw",
+                                            "--chassis-spin",
+                                            "--move-profile",
+                                            "--move-duration",
+                                            "--move-speed",
+                                            "--sprint-speed",
+                                            "--move-accel",
+                                            "--move-decel",
+                                            "--rotor-seed",
+                                            "--slope-angle",
+                                            "--mu-long",
+                                            "--mu-lat",
+                                            "--referee-power-w",
+                                            "--referee-buffer-j",
+                                            "--rate",
+                                            "--navigation-prefix",
+                                            "--navigation-workspace",
+                                            "--output",
+                                            "--phase",
+                                            "--world"};
+
+void help() {
+  std::cout
+      << "Usage: sentry-sim [--launch-config YAML] [--config YAML] "
+         "[--headless | --gui] [--duration SEC]\n"
+         "  --launch-config YAML  Startup settings (gui.enabled, navigation.enabled, duration)\n"
+         "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
+         "Command-line options override the selected files for this run only.\n"
+         "Additional runtime options:\n";
+  for (auto name : flags) std::cout << "  " << name << '\n';
+  for (auto name : options) std::cout << "  " << name << " VALUE\n";
+}
+
+fs::path config_path(const fs::path& path) {
+  if (!fs::is_regular_file(path) || access(path.c_str(), R_OK) != 0)
+    throw std::runtime_error("Cannot read configuration: " + path.string());
+  return fs::canonical(path);
+}
+
+bool enabled(const YAML::Node& config, const char* section, bool fallback) {
+  if (!config[section]) return fallback;
+  auto value = config[section]["enabled"];
+  if (!value || !value.IsScalar())
+    throw std::runtime_error(std::string("Expected boolean for ") + section + ".enabled");
+  return value.as<bool>();
+}
+}  // namespace
+
+int main(int argc, char** argv) try {
+  const auto root = fs::canonical("/proc/self/exe").parent_path().parent_path();
+  auto launch = root / "share/sentry/config/launch.yaml";
+  auto simulation = root / "share/sentry/config/simulation.yaml";
+  std::optional<bool> gui;
+  std::optional<std::string> duration;
+  std::vector<std::string> arguments;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    auto value = [&]() -> std::string {
+      if (index + 1 == argc || std::string_view(argv[index + 1]).starts_with("--"))
+        throw std::runtime_error("Missing value for " + std::string(argument));
+      return argv[++index];
+    };
+    if (argument == "--help" || argument == "-h") {
+      help();
+      return 0;
+    }
+    if (argument == "--launch-config")
+      launch = value();
+    else if (argument == "--config" || argument == "--sentry-yaml")
+      simulation = value();
+    else if (argument == "--gui" || argument == "--headless")
+      gui = argument == "--gui";
+    else if (argument == "--duration")
+      duration = value();
+    else if (flags.contains(argument))
+      arguments.emplace_back(argument);
+    else if (options.contains(argument)) {
+      arguments.emplace_back(argument);
+      arguments.push_back(value());
+    } else {
+      throw std::runtime_error(
+          "Unsupported runtime option: " + std::string(argument) +
+          ". See --help; shared parameters cannot be set on the command line.");
+    }
+  }
+
+  launch = config_path(launch);
+  simulation = config_path(simulation);
+  bool navigation;
+  try {
+    const auto config = YAML::LoadFile(launch.string());
+    if (!config.IsMap()) throw std::runtime_error("Expected a YAML mapping");
+    navigation = enabled(config, "navigation", false);
+    if (!gui) gui = enabled(config, "gui", true);
+    if (!duration && config["duration"]) duration = config["duration"].as<std::string>();
+  } catch (const std::exception& error) {
+    throw std::runtime_error("Invalid launch configuration " + launch.string() + ": " +
+                             error.what());
+  }
+  if (duration) {
+    double seconds;
+    const auto end = duration->data() + duration->size();
+    const auto result = std::from_chars(duration->data(), end, seconds);
+    if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(seconds) ||
+        seconds < .001 || seconds > std::numeric_limits<int>::max() / 1000.)
+      throw std::runtime_error("Invalid duration in seconds: " + *duration);
+    arguments.insert(arguments.end(), {"--duration", *duration});
+  }
+  arguments.insert(arguments.end(), {"--config", simulation.string()});
+  // The ROS launcher defaults to headless; standalone defaults to a window.
+  if (*gui && navigation) arguments.emplace_back("--gui");
+  if (!*gui && !navigation) arguments.emplace_back("--headless");
+
+  auto program = root / "libexec" / (navigation ? "sentry-ros-launch" : "sentry-standalone");
+  if (!fs::is_regular_file(program) || access(program.c_str(), X_OK) != 0)
+    throw std::runtime_error("Missing or non-executable launcher: " + program.string() +
+                             ". Rebuild with ./build.bash.");
+  std::cerr << "[launch] launch=" << launch << " simulation=" << simulation
+            << " gui=" << std::boolalpha << *gui << " navigation=" << navigation;
+  if (duration) std::cerr << " duration=" << *duration << "s";
+  std::cerr << '\n';
+
+  auto executable = program.string();
+  std::vector<char*> command{executable.data()};
+  for (auto& argument : arguments) command.push_back(argument.data());
+  command.push_back(nullptr);
+  execv(executable.c_str(), command.data());
+  throw std::system_error(errno, std::generic_category(), "Cannot start " + executable);
+} catch (const std::exception& error) {
+  std::cerr << "sentry-sim: " << error.what() << '\n';
+  return 1;
+}

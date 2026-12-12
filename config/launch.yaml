@@ -1,0 +1,6 @@
+gui:
+  enabled: true
+navigation:
+  enabled: false
+# Optional duration in seconds for bounded runs. Omit to use the program default.
+# duration: 4.5

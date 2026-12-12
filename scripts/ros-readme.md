@@ -23,15 +23,18 @@ cmake --build build-ros -j4
 cmake --install build-ros --prefix /path/to/sentry-install
 ```
 
-Move the entire installation directory together. Run its `bin/sentry-ros` from
-any working directory. An explicitly selected host navigation prefix is still
-required. `bin/sentry-sim` is the existing standalone entry; a ROS-free build uses
-`-DSENTRY_WITH_ROS=OFF` and does not require a sourced ROS environment.
+Move the entire installation directory together. Use `./run.bash` for project
+configuration or `bin/sentry-sim` for installed configuration. Both start the
+standalone simulator by default. A ROS-free build uses `-DSENTRY_WITH_ROS=OFF`.
 
 ## Start a session
 
+Set `navigation.enabled: true` in the selected `launch.yaml` (`config/launch.yaml`
+for development, `share/sentry/config/launch.yaml` in the package) and restart.
+Use `--headless` to override `gui.enabled: true` for a single run.
+
 ```sh
-/path/to/sentry-install/bin/sentry-ros \
+/path/to/sentry-install/bin/sentry-sim \
   --navigation-prefix /path/to/navigation/install \
   --output /path/to/run-output \
   --phase full --world rmuc-2026 --gui --rviz \
