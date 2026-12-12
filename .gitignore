@@ -47,7 +47,6 @@ MUJOCO_LOG.TXT
 /.scratch/
 /diagnostics/
 /docs/
-/validation/
 AGENTS.md
 CONTEXT.md
 GLOSSARY.md

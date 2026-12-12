@@ -4,7 +4,7 @@
 
 ## 1. 构建
 
-在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、SDL2、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、已构建的导航安装目录及依赖齐全的正式工程。路径不同时，先按 `./build.bash --help` 设置 `PLDX_SOURCE_DIR`、`MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX`。
+在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、已构建的导航安装目录及依赖齐全的正式工程。包含手柄支持的版本还需 SDL2 开发库。路径不同时，先按 `./build.bash --help` 设置 `PLDX_SOURCE_DIR`、`MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX`。
 
 ```sh
 ./build.bash --clean    # 首次验证或排除旧缓存
@@ -25,7 +25,7 @@
 
 - `config/launch.yaml`：`gui.enabled` 控制窗口，`navigation.enabled` 控制导航，`duration` 是可选的仿真秒数。两个开关独立，同一构建可跑四种组合。启用导航前可设置 `NAVIGATION_PREFIX`，启用后用 `./run.bash --headless --preflight` 检查环境；详见 [ROS 说明](scripts/ros-readme.md)。
 - `config/simulation.yaml`：模型、环境和运行参数。`--launch-config`、`--config` 分别选择两个文件，显式相对路径从当前工作目录解析。**本次命令行参数 > 选定文件 > 程序默认值**。`--gui`、`--headless` 和 `--duration` 均不回写。
-- 默认 `experiment.enabled: false`，忽略实验文件。仅在设为 `true` 时读取所选启动文件旁的 `experiment.yaml`。可只写 `nominal-wheel-radius: 0.071`（米），其余字段继承正式基准，模型半径独立。启动日志应从 `mode=baseline`、`overrides=0` 变为 `mode=experiment`、`overrides=1`。非法覆盖会阻止启动。用日志核对配置路径，使用 CSV 时还可查看同名 `.run.txt`。
+- 默认 `experiment.enabled: false`，忽略实验文件。仅在设为 `true` 时读取所选启动文件旁的 `experiment.yaml`。可将文件中的 `{}` 替换成 `nominal-wheel-radius: 0.071`（米），其余字段继承正式基准，模型半径独立。启动日志应从 `mode=baseline`、`overrides=0` 变为 `mode=experiment`、`overrides=1`。非法覆盖会阻止启动。用日志核对配置路径，使用 CSV 时还可查看同名 `.run.txt`。
 
 ## 3. 观察、重置和重新启动
 

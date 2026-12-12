@@ -163,7 +163,7 @@ the simple tunnel uses 0.25 m/s. The hardware profile’s 0.1 m/s output deadban
 prevents small startup requests from advancing a long RMUC trajectory; the
 MuJoCo override uses the controller’s 0.02 m/s default because ideal simulated
 motors do not have that hardware deadband. Each run audits the selected workspace relative
-to its state at launch, after the authorized repairs have been applied.
+to its state at launch.
 
 During variable rotation, the command adapter can predict the current body yaw
 from its latest measured angular velocity and the TF timestamp. The MuJoCo
