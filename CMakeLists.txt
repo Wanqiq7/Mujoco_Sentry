@@ -168,3 +168,9 @@ install(DIRECTORY licenses DESTINATION share/sentry)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/package-readme.md")
   install(FILES scripts/package-readme.md DESTINATION . RENAME README.md)
 endif()
+
+# Offline comparison only. Neither the simulator nor deployment needs bridge sources.
+if(SENTRY_NAVIGATION_TEST_INCLUDE)
+  enable_testing()
+  add_subdirectory(tests/navigation EXCLUDE_FROM_ALL)
+endif()

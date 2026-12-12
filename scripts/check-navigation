@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -eo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+nav=${NAVIGATION_ROOT:-$HOME/Sentry/navi_minco_bit_jazzy}
+include=$nav/src/navigation/ros2_libxr/src/ros2_libxr/include
+if [[ ! -r "$include/ros2_libxr/velocity_command.hpp" ]]; then
+    echo "Navigation bridge headers not found: $include (set NAVIGATION_ROOT)" >&2
+    exit 2
+fi
+export PYTHONDONTWRITEBYTECODE=1
+source "${ROS_SETUP:-/opt/ros/jazzy/setup.bash}"
+source "${NAVIGATION_PREFIX:-$nav/install}/setup.bash"
+cmake -S "$root" -B "$root/build" -G Ninja \
+    -DPLDX_SOURCE_DIR="${PLDX_SOURCE_DIR:-$HOME/Sentry/PLDX_Template_mc02}" \
+    -DMUJOCO_ROOT="${MUJOCO_ROOT:-$HOME/.local/opt/mujoco-4.1.0}" \
+    -DSENTRY_NAVIGATION_TEST_INCLUDE="$include" >&2
+cmake --build "$root/build" --target sentry-navigation-check --parallel "${BUILD_JOBS:-2}" >&2
+exec python3 "$root/tests/navigation/replay.py" "$@"

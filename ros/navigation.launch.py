@@ -1,5 +1,6 @@
 """MuJoCo-owned launch: installed consumers, no Gazebo or hardware drivers."""
 
+import base64
 import json
 from pathlib import Path
 import sys
@@ -103,8 +104,16 @@ def build(output, phase, world, templates):
             ),
         ]
     else:
-        create_simple_map(output)
         map_file = output / "map.yaml"
+        if world == "slalom" and phase in ("navigation", "full"):
+            metadata = yaml.safe_load(templates["slalom.yaml"])
+            if metadata["image"] != "slalom.pgm" or metadata["origin"] != [0, 0, 0] or metadata["resolution"] != 0.05:
+                raise ValueError("Installed slalom map does not match the MuJoCo scene")
+            (output / "map.pgm").write_bytes(base64.b64decode(templates["slalom.pgm"], validate=True))
+            metadata["image"] = str(output / "map.pgm")
+            map_file.write_text(yaml.safe_dump(metadata))
+        else:
+            create_simple_map(output)
         actions.append(
             transform(
                 "map", "camera_init", contract["origin_xyz"], contract["origin_yaw"]

@@ -47,7 +47,7 @@ def configure_environment(prefix):
     )
 
 
-def check_dependencies(prefix):
+def check_dependencies(prefix, phase, world):
     if os.environ.get("ROS_DISTRO") != "jazzy":
         raise RuntimeError(
             f"Expected ROS_DISTRO=jazzy, got {os.environ.get('ROS_DISTRO')!r}"
@@ -59,31 +59,33 @@ def check_dependencies(prefix):
         )
         from rosidl_runtime_py.utilities import get_message
 
-        for message in (
-            "rosgraph_msgs/msg/Clock",
-            "nav_msgs/msg/Odometry",
-            "sensor_msgs/msg/Imu",
-            "livox_ros_driver2/msg/CustomMsg",
+        messages = [
+            "rosgraph_msgs/msg/Clock", "nav_msgs/msg/Odometry", "sensor_msgs/msg/Imu",
+            "sensor_msgs/msg/JointState", "livox_ros_driver2/msg/CustomMsg",
             "ros_interfaces/msg/YawJointState",
-            "ros_interfaces/msg/Behavior",
-        ):
-            get_message(message)
-        for package in (
-            "point_lio",
-            "icp_relocalization",
-            "minco_planner",
-            "minco_controller",
-            "navi2",
-            "sentry_simulation",
-            "livox_ros_driver2",
-            "ros_interfaces",
-        ):
+        ]
+        packages = ["livox_ros_driver2", "ros_interfaces"]
+        if phase != "bridge":
+            messages.append("ros_interfaces/msg/Behavior")
+            packages.extend(("point_lio", "sentry_simulation"))
+            if world == "rmuc-2026":
+                packages.append("icp_relocalization")
+        if phase in ("navigation", "full"):
+            packages.extend(("minco_planner", "minco_controller", "navi2"))
+        for message in messages:
+            try:
+                get_message(message)
+            except (ImportError, LookupError, AttributeError) as error:
+                raise RuntimeError(f"Missing message {message}: {error}") from error
+        for package in packages:
             get_package_share_directory(package)
             origin = Path(get_package_prefix(package)).resolve()
             if prefix and origin != prefix and prefix not in origin.parents:
                 raise RuntimeError(
                     f"Package {package} resolved outside selected prefix: {origin}"
                 )
+        if phase == "bridge":
+            return
         resource = (
             Path(get_package_prefix("point_lio"))
             / "share/ament_index/resource_index/rclcpp_components/point_lio"
@@ -93,12 +95,13 @@ def check_dependencies(prefix):
         library = (
             Path(get_package_prefix("point_lio")) / "lib/libpoint_lio_component.so"
         )
-        for path in (
-            library,
-            Path(get_package_share_directory("sentry_simulation"))
-            / "config/point_lio_sim.yaml",
-            Path(get_package_share_directory("navi2")) / "params/sentry1.yaml",
-        ):
+        legacy = Path(get_package_share_directory("sentry_simulation")) / "config"
+        resources = [library, legacy / "point_lio_sim.yaml"]
+        if world == "rmuc-2026":
+            resources.append(legacy / "gicp_sim.yaml")
+        if phase in ("navigation", "full"):
+            resources.append(Path(get_package_share_directory("navi2")) / "params/sentry1.yaml")
+        for path in resources:
             if not path.is_file():
                 raise RuntimeError(f"Required navigation resource is missing: {path}")
         linked = subprocess.run(
@@ -219,11 +222,14 @@ def run_epoch(args, simulation_args, output, control, inputs):
             raise RuntimeError("Simulator did not produce a fresh sensor contract")
         if child.poll() is not None:
             return child.returncode
-        gimbal = subprocess.Popen(
-            [sys.executable, str(Path(__file__).with_name("gimbal.py")), str(contract)],
-            cwd=output,
-            start_new_session=True,
-        )
+        # The native sensor publisher already supplies joint and mount feedback.
+        # The bridge phase has no policy or navigation processes.
+        if args.phase != "bridge":
+            gimbal = subprocess.Popen(
+                [sys.executable, str(Path(__file__).with_name("gimbal.py")), str(contract)],
+                cwd=output,
+                start_new_session=True,
+            )
         if args.rviz:
             from .visualization import start_rviz
 
@@ -281,10 +287,12 @@ def main():
         "--phase", choices=("bridge", "lio", "navigation", "full"), default="full"
     )
     parser.add_argument(
-        "--world", choices=("simple", "simple-tunnel", "rmuc-2026"), default="simple"
+        "--world", choices=("simple", "simple-tunnel", "slalom", "rmuc-2026"), default="simple"
     )
     args, simulation_args = parser.parse_known_args()
     try:
+        if args.world == "slalom" and args.phase == "full":
+            raise RuntimeError("Slalom has no legacy tunnel policy; select --phase bridge, lio or navigation")
         if (args.gui or args.rviz) and not os.environ.get("DISPLAY"):
             raise RuntimeError("--gui/--rviz requires a desktop DISPLAY")
         args.output = (args.output or Path(f"output/navigation-{time.time_ns()}")).resolve()
@@ -315,7 +323,7 @@ def main():
         args.output.mkdir(parents=True, exist_ok=True)
         os.environ.update(PYTHONDONTWRITEBYTECODE="1")
         configure_environment(args.navigation_prefix)
-        check_dependencies(args.navigation_prefix)
+        check_dependencies(args.navigation_prefix, args.phase, args.world)
         validate_outputs(simulation_args, args.output)
         before = snapshot(audit_root, dependency_roots)
         save(args.output / "navigation-before.json", before)

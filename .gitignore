@@ -97,3 +97,6 @@ ci/
 !/scripts/deployment.md
 !/QUICKSTART.md
 !/licenses/GLFW.md
+
+!/tests/
+!/tests/navigation/

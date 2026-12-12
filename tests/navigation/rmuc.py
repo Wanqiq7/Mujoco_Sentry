@@ -1,0 +1,65 @@
+"""Rebuild the pinned, locally licensed course; never modify the supplied bundle."""
+
+import argparse
+import filecmp
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import yaml
+
+
+def check(converter, bundle, assets):
+    with tempfile.TemporaryDirectory(prefix="rebuild-rmuc-") as d:
+        source = Path(d) / "inputs"
+        dest = Path(d) / "rebuilt"
+        shutil.copytree(bundle, source, symlinks=True)
+
+        def convert(output, error=None):
+            result = subprocess.run(
+                [converter, source, output], capture_output=True, text=True, timeout=120
+            )
+            if error is None:
+                result.check_returncode()
+            elif not result.returncode or error not in result.stderr:
+                raise AssertionError((result.returncode, result.stderr))
+
+        convert(dest)
+        convert(dest, "already exists")
+        for name in (
+            "map.yaml",
+            "map.pcd",
+            "world.yaml",
+            "rmuc_2026.pgm",
+            "rmuc_2026.obj",
+            "rmuc_2026.xml",
+        ):
+            if not filecmp.cmp(dest / name, assets / name, shallow=False):
+                raise AssertionError(name)
+        manifest = source / "manifest.yaml"
+        original = manifest.read_bytes()
+        manifest.write_text(yaml.safe_dump(dict(yaml.safe_load(original), units="mm")))
+        bad = Path(d) / "must-not-exist"
+        convert(bad, "units: metres")
+        manifest.write_bytes(original)
+        (source / "map.yaml").write_text("origin: [1, 0, 0]")
+        convert(bad, "mismatch: map.yaml")
+        (source / "map.yaml").rename(source / "missing")
+        convert(bad, "missing standalone input")
+        if bad.exists():
+            raise AssertionError("failed conversion wrote files")
+        print(
+            "Rebuilt mesh, collision model, map, point cloud and scene settings match byte-for-byte; four negative controls passed."
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("install", type=Path)
+    parser.add_argument("bundle", type=Path)
+    args = parser.parse_args()
+    check(
+        args.install / "bin/sentry-convert-rmuc",
+        args.bundle,
+        args.install / "share/sentry/assets/worlds/rmuc-2026",
+    )

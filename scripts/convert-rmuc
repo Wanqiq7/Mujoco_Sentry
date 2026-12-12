@@ -12,7 +12,7 @@ import yaml
 import numpy as np
 
 parser = argparse.ArgumentParser()
-parser.add_argument("source", type=Path)
+parser.add_argument("source", type=Path, help="Flat RMUC 2026 input bundle or legacy binary STL")
 parser.add_argument("destination", type=Path)
 parser.add_argument(
     "--simulation-share",
@@ -24,20 +24,58 @@ source = args.source.resolve()
 destination = args.destination.resolve()
 if source == destination or source in destination.parents:
     parser.error("destination must differ from the source")
-share = (args.simulation_share or source.parents[4]).resolve()
-if destination == share or share in destination.parents:
-    parser.error("destination must be outside the read-only simulation package")
-worlds = share / "config/worlds.yaml"
-inputs = {
-    "map.yaml": share / "maps/rmuc_2026.yaml",
-    "rmuc_2026.pgm": share / "maps/rmuc_2026.pgm",
-    "map.pcd": share / "resource/maps/pcd/rmuc_2026.pcd",
-    "world.yaml": worlds,
-}
+if destination.exists():
+    parser.error(f"destination already exists; choose a new directory: {destination}")
+bundle = source.is_dir()
+if bundle:
+    if args.simulation_share:
+        parser.error("a standalone bundle cannot use --simulation-share")
+    share = source
+    manifest = share / "manifest.yaml"
+    if not manifest.is_file():
+        parser.error(f"missing input: {manifest}")
+    metadata = yaml.safe_load(manifest.read_text())
+    if (not isinstance(metadata, dict) or metadata.get("format") != "rmuc-2026-v1"
+            or metadata.get("units") != "metres" or not metadata.get("revision")):
+        parser.error("expected rmuc-2026-v1, units: metres, and a revision")
+    # v1 is the surveyed course, not any internally consistent set of files.
+    # Keeping the independent identity here detects a map/mesh swap even if
+    # somebody regenerates the input manifest after changing one file.
+    identities = {
+        "rmuc_2026.stl": "732759272e28f327196da78c0068600f9e8364185f8d68a3b9c719cc859988d5",
+        "map.yaml": "68154fb4d35135be599029a509595645669036c2d27184d29b60c197a6fbd604",
+        "rmuc_2026.pgm": "fe742f7f5818ba64fb58afdcc890b81fbfd8afcdf128aab42f5f1ed7fe7140f7",
+        "map.pcd": "1cc9e730ff0498cb79b1a9e44e8cfcde81c4fb9148a4a672cb5699ae08cd0c77",
+        "world.yaml": "9d116d447076463a3abdbf5e88c8abf98dbcb5df9332ec7ea6b2c1d3efb680a5",
+    }
+    for name, digest in identities.items():
+        path = share / name
+        if not path.is_file() or path.is_symlink():
+            parser.error(f"missing standalone input or symlink: {path}")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            parser.error(f"RMUC 2026 v1 input mismatch: {name}")
+    source = share / "rmuc_2026.stl"
+    inputs = {name: share / name for name in identities if name != source.name}
+else:
+    if not source.is_file():
+        parser.error(f"missing source: {source}")
+    if not args.simulation_share and len(source.parents) < 5:
+        parser.error("legacy STL needs --simulation-share")
+    share = (args.simulation_share or source.parents[4]).resolve()
+    if destination == share or share in destination.parents:
+        parser.error("destination must be outside the read-only simulation package")
+    inputs = {
+        "map.yaml": share / "maps/rmuc_2026.yaml",
+        "rmuc_2026.pgm": share / "maps/rmuc_2026.pgm",
+        "map.pcd": share / "resource/maps/pcd/rmuc_2026.pcd",
+        "world.yaml": share / "config/worlds.yaml",
+    }
 for path in inputs.values():
     if not path.is_file():
         parser.error(f"missing read-only input: {path}")
 raw = source.read_bytes()
+if len(raw) < 84:
+    parser.error("truncated STL")
 count = struct.unpack_from("<I", raw, 80)[0]
 if len(raw) != 84 + 50 * count:
     parser.error("expected binary STL")
@@ -63,14 +101,13 @@ valid = (
     > 1e-10
 )
 faces = faces[valid]
-destination.mkdir(parents=True, exist_ok=True)
+destination.mkdir(parents=True)
 mesh = destination / "rmuc_2026.obj"
 with mesh.open("w") as stream:
     np.savetxt(stream, vertices, fmt="v %.9g %.9g %.9g")
     np.savetxt(stream, faces + 1, fmt="f %d %d %d")
 (destination / "rmuc_2026.xml").write_text(
     """<mujoco>
-  <option integrator="implicitfast"/>
   <custom><numeric name="sentry_replace_ground" data="1"/></custom>
   <asset><mesh name="rmuc_2026_surface" file="rmuc_2026.obj"/></asset>
   <worldbody>
@@ -104,17 +141,21 @@ for name, path in inputs.items():
         "source": str(path),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
-    if name == "world.yaml":
+    if name == "world.yaml" and not bundle:
         (destination / name).write_text(
             yaml.safe_dump(yaml.safe_load(path.read_text())["rmuc_2026"])
         )
     else:
         shutil.copyfile(path, destination / name)
-revision = subprocess.run(
-    ["git", "-C", str(share), "rev-parse", "HEAD"], capture_output=True, text=True
-)
-provenance["source_revision"] = (
-    revision.stdout.strip() if revision.returncode == 0 else "unavailable"
-)
+if bundle:
+    provenance["source_revision"] = metadata["revision"]
+    provenance["bundle"] = metadata["format"]
+else:
+    revision = subprocess.run(
+        ["git", "-C", str(share), "rev-parse", "HEAD"], capture_output=True, text=True
+    )
+    provenance["source_revision"] = (
+        revision.stdout.strip() if revision.returncode == 0 else "unavailable"
+    )
 (destination / "SOURCE").write_text(json.dumps(provenance, indent=2) + "\n")
 print(f"Converted {len(vertices)} vertices and {len(faces)} triangles to {destination}")

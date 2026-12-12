@@ -1,6 +1,7 @@
 """Session-owned launch inputs. Epochs never reopen the editable YAML files."""
 from contextlib import contextmanager
 from dataclasses import dataclass
+import base64
 import fcntl
 import json
 import os
@@ -51,7 +52,12 @@ def navigation_templates(args, arguments):
         paths += [share / "config/gicp_sim.yaml", resource / "map.yaml"]
         if args.phase == "full":
             paths.append(resource / "world.yaml")
-    return {path.name: path.read_text() for path in paths}
+    templates = {path.name: path.read_text() for path in paths}
+    if args.world == "slalom" and args.phase in ("navigation", "full"):
+        maps = Path(get_package_share_directory("navi2")) / "maps/slalom"
+        templates["slalom.yaml"] = (maps / "slalom.yaml").read_text()
+        templates["slalom.pgm"] = base64.b64encode((maps / "slalom.pgm").read_bytes()).decode("ascii")
+    return templates
 
 
 @contextmanager

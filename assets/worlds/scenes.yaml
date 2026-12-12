@@ -1,0 +1,3 @@
+slalom:
+  file: slalom.xml
+  spawn: {x: 2, y: 1, z: 0.037, yaw: 0}
