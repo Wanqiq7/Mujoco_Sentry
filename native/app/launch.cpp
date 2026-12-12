@@ -20,48 +20,48 @@ namespace fs = std::filesystem;
 namespace {
 // Only runtime options cross the public boundary. The internal simulator also
 // accepts controller tuning parameters, which must not become launch options.
-const std::set<std::string_view> flags = {
+const std::set<std::string_view> switches = {
     "--lidar", "--no-lidar",      "--generate-only",  "--rebuild-xml", "--full-mesh", "--benchmark",
     "--check", "--no-follow-cam", "--variable-rotor", "--gamepad",     "--preflight", "--rviz"};
-const std::set<std::string_view> options = {"--assets",
-                                            "--model-dir",
-                                            "--xml",
-                                            "--scene",
-                                            "--wheel-contact",
-                                            "--mode",
-                                            "--csv",
-                                            "--snapshot-dir",
-                                            "--render-video",
-                                            "--camera",
-                                            "--width",
-                                            "--height",
-                                            "--fps",
-                                            "--lidar-backend",
-                                            "--lidar-python",
-                                            "--lidar-ply",
-                                            "--spawn-x",
-                                            "--spawn-y",
-                                            "--spawn-z",
-                                            "--spawn-yaw",
-                                            "--chassis-spin",
-                                            "--move-profile",
-                                            "--move-duration",
-                                            "--move-speed",
-                                            "--sprint-speed",
-                                            "--move-accel",
-                                            "--move-decel",
-                                            "--rotor-seed",
-                                            "--slope-angle",
-                                            "--mu-long",
-                                            "--mu-lat",
-                                            "--referee-power-w",
-                                            "--referee-buffer-j",
-                                            "--rate",
-                                            "--navigation-prefix",
-                                            "--navigation-workspace",
-                                            "--output",
-                                            "--phase",
-                                            "--world"};
+const std::set<std::string_view> value_options = {"--assets",
+                                                  "--model-dir",
+                                                  "--xml",
+                                                  "--scene",
+                                                  "--wheel-contact",
+                                                  "--mode",
+                                                  "--csv",
+                                                  "--snapshot-dir",
+                                                  "--render-video",
+                                                  "--camera",
+                                                  "--width",
+                                                  "--height",
+                                                  "--fps",
+                                                  "--lidar-backend",
+                                                  "--lidar-python",
+                                                  "--lidar-ply",
+                                                  "--spawn-x",
+                                                  "--spawn-y",
+                                                  "--spawn-z",
+                                                  "--spawn-yaw",
+                                                  "--chassis-spin",
+                                                  "--move-profile",
+                                                  "--move-duration",
+                                                  "--move-speed",
+                                                  "--sprint-speed",
+                                                  "--move-accel",
+                                                  "--move-decel",
+                                                  "--rotor-seed",
+                                                  "--slope-angle",
+                                                  "--mu-long",
+                                                  "--mu-lat",
+                                                  "--referee-power-w",
+                                                  "--referee-buffer-j",
+                                                  "--rate",
+                                                  "--navigation-prefix",
+                                                  "--navigation-workspace",
+                                                  "--output",
+                                                  "--phase",
+                                                  "--world"};
 
 void help() {
   std::cout
@@ -71,8 +71,8 @@ void help() {
          "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
          "Command-line options override the selected files for this run only.\n"
          "Additional runtime options:\n";
-  for (auto name : flags) std::cout << "  " << name << '\n';
-  for (auto name : options) std::cout << "  " << name << " VALUE\n";
+  for (auto name : switches) std::cout << "  " << name << '\n';
+  for (auto name : value_options) std::cout << "  " << name << " VALUE\n";
 }
 
 fs::path config_path(const fs::path& path) {
@@ -87,6 +87,35 @@ bool enabled(const YAML::Node& config, const char* section, bool fallback) {
   if (!value || !value.IsScalar())
     throw std::runtime_error(std::string("Expected boolean for ") + section + ".enabled");
   return value.as<bool>();
+}
+
+void check_outputs(const std::vector<std::string>& arguments, const fs::path& launch,
+                   const fs::path& simulation, bool navigation) {
+  // ROS resolves relative file names inside --output rather than the caller's cwd.
+  fs::path directory;
+  if (navigation) {
+    for (size_t i = 0; i < arguments.size(); ++i)
+      if (arguments[i] == "--output") directory = arguments[i + 1];
+  }
+  auto check = [&](const fs::path& path) {
+    if (fs::exists(path) && (fs::equivalent(path, launch) || fs::equivalent(path, simulation)))
+      throw std::runtime_error("Output would overwrite configuration: " + path.string());
+  };
+  if (navigation && !directory.empty()) {
+    check(directory / "simulation.csv");
+    check(directory / "simulation.csv.run.txt");
+    check(directory / "sentry.xml");
+  }
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const auto& key = arguments[i];
+    if (key == "--csv" || key == "--render-video" || key == "--xml" || key == "--lidar-ply") {
+      const auto path = directory / arguments[i + 1];
+      check(path);
+      if (key == "--csv" || key == "--render-video") check(path.string() + ".run.txt");
+    } else if (key == "--snapshot-dir") {
+      check(directory / arguments[i + 1] / "run.txt");
+    }
+  }
 }
 }  // namespace
 
@@ -116,9 +145,9 @@ int main(int argc, char** argv) try {
       gui = argument == "--gui";
     else if (argument == "--duration")
       duration = value();
-    else if (flags.contains(argument))
+    else if (switches.contains(argument))
       arguments.emplace_back(argument);
-    else if (options.contains(argument)) {
+    else if (value_options.contains(argument)) {
       arguments.emplace_back(argument);
       arguments.push_back(value());
     } else {
@@ -141,6 +170,7 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("Invalid launch configuration " + launch.string() + ": " +
                              error.what());
   }
+  check_outputs(arguments, launch, simulation, navigation);
   if (duration) {
     double seconds;
     const auto end = duration->data() + duration->size();

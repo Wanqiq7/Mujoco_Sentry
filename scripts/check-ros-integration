@@ -66,8 +66,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     output_parent = args.output_parent or root / "output"
     output_parent.mkdir(parents=True, exist_ok=True)
-    launcher = args.launcher or Path(__file__).resolve().with_name("sentry-ros")
-    if not launcher.exists():
+    launcher = args.launcher or root / "libexec/sentry-ros-launch"
+    if args.launcher is None and not launcher.exists():
         launcher = root / "scripts/sentry-ros"
     rclpy.init()
     node = rclpy.create_node("mujoco_acceptance")

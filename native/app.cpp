@@ -88,17 +88,22 @@ const Fields fields = {{"big-yaw-c", &Config::big_c},
                        {"contact-step", &Config::contact_step},
                        {"contact-k", &Config::contact_k},
                        {"contact-c", &Config::contact_c}};
+// A simulation file may set only model and environment values. New shared
+// fields must not silently become runtime overrides.
+const std::set<std::string> simulation_fields = {
+    "spawn-x", "spawn-y", "spawn-z", "spawn-yaw", "chassis-spin", "move-speed", "sprint-speed",
+    "move-accel", "move-decel", "fold-target", "pitch-min", "pitch-max", "pitch-accel-limit",
+    "wheel-torque-limit", "wheel-speed-limit", "wheel-derate-start", "slip-epsilon",
+    "rolling-resistance", "mu-long", "mu-lat", "contact-k", "contact-c", "ramp-start", "ramp-y",
+    "ramp-width", "gentle-length", "main-length", "platform-length", "gentle-deg", "main-deg"};
+
 void load(Config& cfg, const std::filesystem::path& path) {
   auto doc = YAML::LoadFile(path.string());
   for (auto& [name, member] : fields)
-    if (doc[name]) cfg.*member = doc[name].as<double>();
+    if (doc[name] && simulation_fields.contains(name)) cfg.*member = doc[name].as<double>();
   if (doc["lidar-backend"]) cfg.lidar_backend = doc["lidar-backend"].as<std::string>();
   if (doc["lidar-enabled"]) cfg.lidar_enabled = doc["lidar-enabled"].as<bool>();
-  if (doc["coupling-ff"]) cfg.coupling_ff = doc["coupling-ff"].as<bool>();
-  if (doc["power-clipping"]) cfg.power_clipping = doc["power-clipping"].as<bool>();
-  if (doc["pitch-limit"]) cfg.pitch_limit = doc["pitch-limit"].as<bool>();
   if (doc["variable-rotor"]) cfg.variable_rotor = doc["variable-rotor"].as<bool>();
-  if (doc["slope-compensation"]) cfg.slope_compensation = doc["slope-compensation"].as<bool>();
   if (doc["rotor-seed"]) cfg.rotor_seed = doc["rotor-seed"].as<uint32_t>();
 }
 }  // namespace

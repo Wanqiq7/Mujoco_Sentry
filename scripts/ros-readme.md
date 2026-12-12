@@ -47,8 +47,9 @@ R restarts the complete session, V switches between following the robot and the
 whole field, and Esc or closing the MuJoCo window ends the session. Chassis
 commands still come from ROS. `--rviz` opens a matching navigation view with the
 map, Point-LIO cloud, chassis estimate, path and Nav2 goal tool. The launcher
-cleans up RViz with the session and recreates it on reset. Without `--gui`, the
-launcher retains its headless behavior. Both options require a desktop DISPLAY.
+cleans up RViz with the session and recreates it on reset. Without `--gui` or
+`--headless`, the launcher follows `gui.enabled` (default: true). Both the live
+window and `--rviz` require a desktop DISPLAY.
 
 `--navigation-workspace` can explicitly select the Git checkout to audit when
 an installation lives outside its checkout. `--preflight` performs dependency
