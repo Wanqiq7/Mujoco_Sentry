@@ -158,14 +158,9 @@ def run_epoch(args, simulation_args, output, control, inputs):
     (output / "tmp").mkdir(exist_ok=True)
     root = Path(sys.argv[0]).resolve().parents[1]
     installed = root / "libexec/sentry-ros"
-    binary = (
-        args.binary
-        or (installed if installed.is_file() else root / "build-ros/sentry-ros")
-    ).resolve()
+    binary = (args.binary or installed).resolve()
     if not binary.is_file():
-        raise RuntimeError(
-            f"Optional ROS executable is missing: {binary}. Configure with -DSENTRY_WITH_ROS=ON and build first."
-        )
+        raise RuntimeError(f"Missing ROS executable: {binary}. Rebuild with ./build.bash.")
     defaults = []
     if "--scene" not in simulation_args:
         defaults += ["--scene", args.world]
@@ -266,7 +261,7 @@ def main():
     )
     # The packaged integration check invokes this entry without the public launcher.
     parser.add_argument(
-        "--config", "--sentry-yaml", type=Path,
+        "--config", type=Path,
         default=Path(sys.argv[0]).resolve().parents[1] / "share/sentry/config/simulation.yaml",
     )
     parser.add_argument("--navigation-prefix", type=Path)

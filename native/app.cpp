@@ -109,17 +109,19 @@ void load(Config& cfg, const std::filesystem::path& path) {
 }  // namespace
 Options options(int argc, char** argv) {
   Options o;
-  auto exe = std::filesystem::canonical("/proc/self/exe").parent_path();
-  o.assets = exe / "../share/sentry/assets";
-  if (!std::filesystem::exists(o.assets)) o.assets = exe / "../assets";
-  for (int i = 1; i + 1 < argc; ++i)
-    if (std::string(argv[i]) == "--assets") o.assets = argv[i + 1];
-  o.assets = std::filesystem::absolute(o.assets);
-  o.config_file = o.assets.parent_path() / "config/simulation.yaml";
-  for (int i = 1; i + 1 < argc; ++i)
-    if (std::string(argv[i]) == "--config" || std::string(argv[i]) == "--sentry-yaml")
-      o.config_file = argv[i + 1];
-  load(o.config, o.config_file);
+  const auto share = std::filesystem::canonical("/proc/self/exe").parent_path().parent_path() /
+                     "share/sentry";
+  o.assets = share / "assets";
+  auto config_file = share / "config/simulation.yaml";
+  // Resolve input paths before loading the file, then apply per-run overrides.
+  for (int i = 1; i + 1 < argc; ++i) {
+    const std::string key = argv[i];
+    if (key == "--assets") o.assets = std::filesystem::absolute(argv[++i]);
+    else if (key == "--config") config_file = argv[++i];
+  }
+  if (!std::filesystem::is_directory(o.assets))
+    throw std::runtime_error("Missing simulation assets: " + o.assets.string());
+  load(o.config, config_file);
   o.config.lidar_pattern = o.assets / "lidar/mid360.npy";
   o.config.lidar_worker = o.assets / "lidar/warp_worker.py";
   const char* home = std::getenv("HOME");
@@ -135,7 +137,7 @@ Options options(int argc, char** argv) {
              "  --no-lidar --lidar-ply FILE (latest MID360 scan, world frame)\n"
              "  --model-dir DIR --xml FILE --rebuild-xml --full-mesh --generate-only\n"
              "  --scene simple|FILE (static collision and lidar world)\n"
-             "  --config YAML (--sentry-yaml alias for native simulation config)\n"
+             "  --config YAML (simulation settings)\n"
              "  --mode dynamics|kinematic --chassis-spin RAD/S --variable-rotor --rotor-seed N\n"
              "  --move-profile none|step|square|circle|sine --move-duration SEC\n"
              "  --coupling-ff --pitch-limit --power-clipping --no-slope-compensation\n"
@@ -194,10 +196,8 @@ Options options(int argc, char** argv) {
       o.follow_camera = false;
     else if (key == "check")
       o.check = true;
-    else if (key == "assets")
-      o.assets = value();
-    else if (key == "config" || key == "sentry-yaml")
-      o.config_file = value();
+    else if (key == "assets" || key == "config")
+      (void)value();  // Already applied before loading the configuration.
     else if (key == "model-dir")
       o.model_dir = value();
     else if (key == "xml")

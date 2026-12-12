@@ -2,8 +2,7 @@
 
 The native MuJoCo entry owns physics, the simulation clock, ideal sensors and
 joint feedback. Installed Point-LIO, GICP, MINCO/MPC, ROGMap, Nav2, readiness and
-tunnel nodes are loaded from the selected installation. This batch includes explicitly authorized
-clock fixes in the navigation workspace. All generated configuration,
+tunnel nodes are loaded from the selected installation. All generated configuration,
 logs, temporary files and provenance are written beneath `--output`.
 
 ## Build and install
@@ -15,17 +14,16 @@ The navigation workspace must already be built. The launcher checks its package
 origins, messages, Point-LIO component registration and shared-library linkage.
 
 ```sh
-source /opt/ros/jazzy/setup.bash
-source /path/to/navigation/install/local_setup.bash
-cmake -S . -B build-ros -G Ninja -DSENTRY_WITH_ROS=ON \
-  -DMUJOCO_ROOT=/path/to/mujoco-4.1.0
-cmake --build build-ros -j4
-cmake --install build-ros --prefix /path/to/sentry-install
+# For a non-default navigation installation, set this for build and run:
+# export NAVIGATION_PREFIX=/path/to/navigation/install
+./build.bash
 ```
 
-Move the entire installation directory together. Use `./run.bash` for project
-configuration or `bin/sentry-sim` for installed configuration. Both start the
-standalone simulator by default. A ROS-free build uses `-DSENTRY_WITH_ROS=OFF`.
+The build uses the selected Jazzy overlay without rebuilding it. See
+`./build.bash --help` for location and parallelism overrides. Use `./run.bash`
+for project configuration or `bin/sentry-sim` for the installed configuration.
+Both start the standalone simulator by default. To deploy, copy the entire
+installation; see `DEPLOYMENT.md` in its root for runtime requirements.
 
 ## Start a session
 

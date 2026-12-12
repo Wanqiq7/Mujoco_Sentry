@@ -47,7 +47,6 @@ MUJOCO_LOG.TXT
 /.scratch/
 /diagnostics/
 /docs/
-/licenses/
 /validation/
 AGENTS.md
 CONTEXT.md
@@ -97,3 +96,5 @@ ci/
 !third_party/SOURCES.md
 !assets/cad/PROVENANCE.md
 !/scripts/deployment.md
+!/QUICKSTART.md
+!/licenses/GLFW.md

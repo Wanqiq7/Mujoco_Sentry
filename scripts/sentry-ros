@@ -5,9 +5,7 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-modules = root / "ros"
-if not modules.is_dir():
-    modules = root / "share/sentry/ros"
+modules = root / "share/sentry/ros"
 sys.path.insert(0, str(modules))
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 sys.dont_write_bytecode = True
