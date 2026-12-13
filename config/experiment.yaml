@@ -1,0 +1,4 @@
+# Only read when experiment.enabled is true in the adjacent launch.yaml.
+# Replace {} with a numeric nominal-wheel-radius (metres), e.g.:
+# nominal-wheel-radius: 0.071
+{}

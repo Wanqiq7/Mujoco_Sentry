@@ -1,0 +1,19 @@
+# Scene geometry and initial pose. Robot and physics settings are shared.
+template:
+  file: ""
+  spawn: {x: 0, y: 0, z: 0.037, yaw: 0}
+flat:
+  file: flat.xml
+  spawn: {x: 0, y: 0, z: 0.037, yaw: 0}
+simple:
+  file: simple.xml
+  spawn: {x: 0, y: 0, z: 0.037, yaw: 0}
+simple-tunnel:
+  file: simple-tunnel.xml
+  spawn: {x: 0, y: 0, z: 0.037, yaw: 0}
+rmuc-2026:
+  file: rmuc-2026/rmuc_2026.xml
+  spawn: {x: 4.6, y: 7.3, z: 0.143, yaw: 0.04}
+slalom:
+  file: slalom.xml
+  spawn: {x: 2, y: 1, z: 0.037, yaw: 0}

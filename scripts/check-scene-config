@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check common robot physics and scene spawn resolution through run.bash."""
+import csv
+from pathlib import Path
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+
+root = Path(__file__).resolve().parents[1]
+
+
+def run(*arguments):
+    subprocess.run([str(root / "run.bash"), "--headless", "--no-lidar", *arguments],
+                   cwd=root, check=True)
+
+
+def tree(element):
+    return (element.tag, sorted(element.attrib.items()), [tree(child) for child in element])
+
+
+def settings(path):
+    return [line for line in path.read_text().splitlines()
+            if not line.startswith(("spawn-", "scene:"))]
+
+
+with tempfile.TemporaryDirectory(prefix="sentry-scenes-") as directory:
+    directory = Path(directory)
+    models, configurations = [], []
+    for scene, spawn in (("template", (0, 0, .037, 0)),
+                         ("rmuc-2026", (4.6, 7.3, .143, .04))):
+        xml = directory / f"{scene}.xml"
+        output = directory / f"{scene}.csv"
+        run("--scene", scene, "--generate-only", "--xml", str(xml))
+        model = ET.parse(xml).getroot()
+        models.append(model)
+        assert model.find("option").get("integrator") == "implicitfast"
+        assert model.find("option").get("cone") == "elliptic"
+        for name, limits in (("yaw_joint2", "-1.65 0.05"), ("yaw_joint5", "-0.05 2.25")):
+            assert model.find(f".//joint[@name='{name}']").get("range") == limits
+        for wheel in ("RF", "LF", "LB", "RB"):
+            assert model.find(f".//geom[@name='{wheel}_Wheel_contact']").get("type") == "ellipsoid"
+        run("--scene", scene, "--duration", ".01", "--csv", str(output))
+        provenance = Path(str(output) + ".run.txt")
+        configurations.append(settings(provenance))
+        values = dict(line.split(": ", 1) for line in provenance.read_text().splitlines()
+                      if line.startswith("spawn-"))
+        assert tuple(float(values[f"spawn-{axis}"]) for axis in ("x", "y", "z", "yaw")) == spawn
+        with output.open() as stream:
+            first = next(csv.DictReader(stream))
+        assert abs(float(first["chassis_x_m"]) - spawn[0]) < .001
+        assert abs(float(first["chassis_y_m"]) - spawn[1]) < .001
+    assert tree(models[0].find("option")) == tree(models[1].find("option")), "Scene changed physics options"
+    assert tree(models[0].find("worldbody/body")) == tree(models[1].find("worldbody/body")), "Scene changed robot model"
+    assert configurations[0] == configurations[1], "Scene changed common runtime/control settings"
+
+    config = directory / "spawn.yaml"
+    config.write_text((root / "config/simulation.yaml").read_text() + "\nspawn-x: 4.7\nspawn-y: 7.4\n")
+    output = directory / "override.csv"
+    run("--world", "rmuc-2026", "--config", str(config), "--spawn-x", "4.8",
+        "--duration", ".01", "--csv", str(output))
+    provenance = Path(str(output) + ".run.txt").read_text()
+    assert "spawn-x: 4.8\n" in provenance and "spawn-y: 7.4\n" in provenance
+    assert "spawn-z: 0.143\n" in provenance and "spawn-yaw: 0.04\n" in provenance
+    result = subprocess.run([str(root / "run.bash"), "--scene", "template", "--world", "rmuc-2026"],
+                            cwd=root, capture_output=True, text=True)
+    assert result.returncode != 0 and "Conflicting" in result.stderr
+print("Scene configuration, spawn precedence and aliases passed")

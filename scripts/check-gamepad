@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Exercise shared SDL-to-firmware controls with a virtual controller in each scene."""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+for scene in ("template", "flat", "rmuc-2026"):
+    with tempfile.TemporaryDirectory(prefix="sentry-gamepad-") as directory:
+        subprocess.run(
+            [str(root / "build/sentry-gamepad-check"), "--assets", str(root / "assets"),
+             "--config", str(root / "config/simulation.yaml"), "--scene", scene,
+             "--xml", str(Path(directory) / "model.xml"), "--no-lidar"],
+            cwd=root, check=True,
+            env={**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"},
+        )

@@ -38,6 +38,8 @@ CMakeUserPresets.json
 /output/
 /renders/
 /validation/
+/sentry.xml
+/sensor-contract.yaml
 MUJOCO_LOG.TXT
 *.run.txt
 
@@ -47,8 +49,6 @@ MUJOCO_LOG.TXT
 /.scratch/
 /diagnostics/
 /docs/
-/licenses/
-/validation/
 AGENTS.md
 CONTEXT.md
 GLOSSARY.md
@@ -91,8 +91,22 @@ demos/
 .github/
 .gitlab/
 ci/
-# Preserve dependency licensing and source provenance used by the package.
+# Preserve operational guides, dependency licensing and source provenance.
 !LICENSE.md
 !COPYING.md
 !third_party/SOURCES.md
 !assets/cad/PROVENANCE.md
+!/scripts/deployment.md
+!/QUICKSTART.md
+!/licenses/GLFW.md
+!/README.md
+!/native/README.md
+!/scripts/package-readme.md
+!/scripts/ros-readme.md
+
+# Keep the source required by the shared firmware input regression target.
+!/tests/
+/tests/*
+!/tests/gamepad_control_test.cpp
+!/tests/gimbal_control_test.py
+!/tests/navigation/

@@ -1,0 +1,16 @@
+<mujoco model="slalom">
+  <!-- Coordinates in metres, angles in radians, common robot ground at z=0.
+       Derived from slalom_world.sdf, nav-simulation working tree 2026-12-12,
+       SHA256 51a399f928eb66e7ae3c0055596b3c07db56aa240493015ce86c9c44f4f3fdc1.
+       navi2 owns the occupancy grid and both routes. -->
+  <worldbody>
+    <geom name="slalom_south" type="box" pos="5.5 .1 .45" size="5.5 .1 .45" rgba=".46 .56 .63 1"/>
+    <geom name="slalom_north" type="box" pos="5.5 7.9 .45" size="5.5 .1 .45" rgba=".46 .56 .63 1"/>
+    <geom name="slalom_west" type="box" pos=".1 4 .45" size=".1 3.8 .45" rgba=".46 .56 .63 1"/>
+    <geom name="slalom_east" type="box" pos="10.9 4 .45" size=".1 3.8 .45" rgba=".46 .56 .63 1"/>
+    <geom name="slalom_turn_1" type="box" pos="8.025 1.975 .45" size=".1767765 .1767765 .45" euler="0 0 .7853981633974483" rgba=".88 .42 .13 1"/>
+    <geom name="slalom_turn_2" type="box" pos="2.025 2.975 .45" size=".1767765 .1767765 .45" euler="0 0 .7853981633974483" rgba=".88 .42 .13 1"/>
+    <geom name="slalom_turn_3" type="box" pos="8.025 4.475 .45" size=".1767765 .1767765 .45" euler="0 0 .7853981633974483" rgba=".88 .42 .13 1"/>
+    <geom name="slalom_turn_4" type="box" pos="2.025 5.975 .45" size=".1767765 .1767765 .45" euler="0 0 .7853981633974483" rgba=".88 .42 .13 1"/>
+  </worldbody>
+</mujoco>

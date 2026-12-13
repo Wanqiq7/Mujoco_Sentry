@@ -1,0 +1,8 @@
+<mujoco model="flat_omni_training">
+  <custom>
+    <numeric name="sentry_replace_ground" data="1" />
+  </custom>
+  <worldbody>
+    <geom name="flat_floor" type="plane" size="20 20 .05" rgba=".20 .24 .28 1" />
+  </worldbody>
+</mujoco>
