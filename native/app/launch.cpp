@@ -23,12 +23,10 @@ namespace {
 // accepts controller tuning parameters, which must not become launch options.
 const std::set<std::string_view> switches = {
     "--lidar", "--no-lidar",      "--generate-only",  "--rebuild-xml", "--full-mesh", "--benchmark",
-    "--check", "--no-follow-cam", "--variable-rotor", "--gamepad",     "--preflight", "--rviz"};
+    "--check", "--no-follow-cam", "--variable-rotor", "--ros-handover", "--preflight", "--rviz"};
 const std::set<std::string_view> value_options = {"--assets",
                                                   "--model-dir",
                                                   "--xml",
-                                                  "--scene",
-                                                  "--wheel-contact",
                                                   "--mode",
                                                   "--csv",
                                                   "--snapshot-dir",
@@ -61,14 +59,15 @@ const std::set<std::string_view> value_options = {"--assets",
                                                   "--navigation-prefix",
                                                   "--navigation-workspace",
                                                   "--output",
-                                                  "--phase",
-                                                  "--world"};
+                                                  "--phase"};
 
 void help() {
   std::cout << "Usage: sentry-sim [--launch-config YAML] [--config YAML] "
                "[--headless | --gui] [--duration SEC]\n"
                "  --launch-config YAML  Startup settings (gui.enabled, navigation.enabled, "
-               "experiment.enabled, duration)\n"
+               "gamepad.enabled, experiment.enabled, duration)\n"
+               "  --gamepad | --no-gamepad  Enable or disable firmware chassis/gimbal gamepad input\n"
+               "  --scene NAME          Scene selection (alias: --world)\n"
                "  --config YAML         Simulation settings (alias: --sentry-yaml)\n"
                "  --rate FACTOR         0 = unlimited, 1 = real time (headless standalone defaults "
                "to 0)\n"
@@ -166,8 +165,9 @@ int main(int argc, char** argv) try {
   const auto root = fs::canonical("/proc/self/exe").parent_path().parent_path();
   auto launch = root / "share/sentry/config/launch.yaml";
   auto simulation = root / "share/sentry/config/simulation.yaml";
-  std::optional<bool> gui;
-  std::optional<std::string> duration;
+  std::optional<bool> gui, gamepad;
+  bool interactive = true, handover = false;
+  std::optional<std::string> duration, scene;
   std::vector<std::string> arguments;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
@@ -186,11 +186,22 @@ int main(int argc, char** argv) try {
       simulation = value();
     else if (argument == "--gui" || argument == "--headless")
       gui = argument == "--gui";
+    else if (argument == "--gamepad" || argument == "--no-gamepad")
+      gamepad = argument == "--gamepad";
+    else if (argument == "--ros-handover")
+      handover = true;
     else if (argument == "--duration")
       duration = value();
-    else if (switches.contains(argument))
+    else if (argument == "--scene" || argument == "--world") {
+      const auto selected = value();
+      if (scene && *scene != selected)
+        throw std::runtime_error("Conflicting --scene/--world selections");
+      scene = selected;
+    } else if (switches.contains(argument)) {
+      if (argument == "--generate-only" || argument == "--preflight") interactive = false;
       arguments.emplace_back(argument);
-    else if (value_options.contains(argument)) {
+    } else if (value_options.contains(argument)) {
+      if (argument == "--snapshot-dir" || argument == "--render-video") interactive = false;
       arguments.emplace_back(argument);
       arguments.push_back(value());
     } else {
@@ -200,6 +211,7 @@ int main(int argc, char** argv) try {
     }
   }
 
+  arguments.insert(arguments.end(), {"--scene", scene.value_or("template")});
   launch = config_path(launch);
   simulation = config_path(simulation);
   bool navigation, experiment;
@@ -209,6 +221,14 @@ int main(int argc, char** argv) try {
     experiment = enabled(config, "experiment", false);
     navigation = enabled(config, "navigation", false);
     if (!gui) gui = enabled(config, "gui", true);
+    const bool default_gamepad = enabled(config, "gamepad", true);
+    if (handover && (!navigation || gamepad == false))
+      throw std::runtime_error("--ros-handover requires navigation and gamepad input");
+    if ((handover || gamepad == true) && (!*gui || !interactive))
+      throw std::runtime_error("Gamepad input requires an interactive window");
+    if (handover) gamepad = true;
+    if (*gui && interactive && gamepad.value_or(default_gamepad))
+      arguments.emplace_back("--gamepad");
     if (!duration && config["duration"]) duration = config["duration"].as<std::string>();
   } catch (const std::exception& error) {
     throw std::runtime_error("Invalid launch configuration " + launch.string() + ": " +

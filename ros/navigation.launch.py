@@ -50,7 +50,7 @@ def stop_on_unexpected_exit(reason):
     return on_exit
 
 
-def build(output, phase, world, templates):
+def build(output, phase, world, templates, gamepad=False):
     contract = yaml.safe_load((output / "sensor-contract.yaml").read_text())
     assets = Path(contract["reference_urdf"]).parent.parent
     lio = ComposableNode(
@@ -208,6 +208,9 @@ def build(output, phase, world, templates):
                 "use_sim_time": True,
                 "tunnel_names": list(tunnels),
                 "tunnel_passage_speed": world_config["tunnel_passage_speed"],
+                "tunnel_recovery_max_speed": world_config.get(
+                    "tunnel_recovery_max_speed", world_config["tunnel_passage_speed"]
+                ),
             }
             for name, tunnel in tunnels.items():
                 along_y = tunnel.get("axis") == "y"
@@ -238,29 +241,55 @@ def build(output, phase, world, templates):
                     float(tunnel[k]) for k in fields
                 ]
                 tunnel_parameters[f"tunnels.{name}.along_y"] = along_y
+                tunnel_parameters[f"tunnels.{name}.heading_offsets"] = tunnel.get(
+                    "heading_offsets", [0.0, 0.0]
+                )
             actions += [
                 Node(
-                    package="sentry_simulation",
-                    executable="sentry_sim_readiness",
+                    executable=sys.executable,
+                    arguments=[str(Path(__file__).with_name("mujoco_readiness.py"))],
                     parameters=[{"use_sim_time": True}],
                     output="screen",
                 ),
                 Node(
-                    package="sentry_simulation",
-                    executable="sentry_sim_tunnel_navigation",
+                    executable=sys.executable,
+                    arguments=[str(Path(__file__).with_name("mujoco_tunnel_navigation.py"))],
                     parameters=[tunnel_parameters],
+                    remappings=[("/navigate_to_pose", "/sim/gamepad/navigation_backend")] if gamepad else [],
                     output="screen",
                 ),
             ]
+        if gamepad:
+            if phase != "full":
+                navigation = GroupAction([
+                    SetRemap(src="/navigate_to_pose", dst="/sim/gamepad/navigation_backend"),
+                    navigation,
+                ])
+            gate_parameters = {"use_sim_time": True, "require_posture": phase == "full"}
+            if phase == "full":
+                gate_parameters["clearance_rectangles"] = [
+                    float(tunnel[key])
+                    for tunnel in tunnels.values()
+                    for key in (("west", "east", "south_clear", "north_clear")
+                                if tunnel.get("axis") == "y"
+                                else ("west_clear", "east_clear", "south", "north"))
+                ]
+            actions.append(Node(
+                executable=sys.executable,
+                arguments=[str(Path(__file__).with_name("gamepad_navigation.py"))],
+                parameters=[gate_parameters],
+                output="screen",
+            ))
         actions += [
             Node(
-                package="sentry_simulation",
-                executable="sentry_sim_cmd_adapter",
+                executable=sys.executable,
+                arguments=[str(Path(__file__).with_name("mujoco_cmd_adapter.py"))],
                 parameters=[
                     {
                         "use_sim_time": True,
                         "input_frame": "camera_init",
                         "predict_body_yaw": True,
+                        "output_topic": "/sim/gamepad/backend_velocity" if gamepad else "/sim/cmd_vel",
                         "gimbal_status_topic": (
                             "/sentry/gimbal/status" if phase == "full" else ""
                         ),
@@ -338,6 +367,6 @@ if __name__ == "__main__":
     templates = json.loads(Path(f"/proc/self/fd/{sys.argv[4]}").read_text())
     service = LaunchService()
     service.include_launch_description(
-        build(Path(sys.argv[1]), sys.argv[2], sys.argv[3], templates)
+        build(Path(sys.argv[1]), sys.argv[2], sys.argv[3], templates, "--gamepad" in sys.argv[5:])
     )
     raise SystemExit(service.run())

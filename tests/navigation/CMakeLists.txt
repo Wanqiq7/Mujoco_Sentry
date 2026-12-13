@@ -8,3 +8,9 @@ target_link_libraries(sentry-navigation-check PRIVATE sentry_session sentry_game
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME navigation-detectors
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME posture-pitch-reference
+  COMMAND sentry-posture-pitch-check
+    --assets "${PROJECT_SOURCE_DIR}/assets"
+    --config "${PROJECT_SOURCE_DIR}/config/simulation.yaml"
+    --scene flat --xml "${CMAKE_CURRENT_BINARY_DIR}/posture-pitch.xml"
+    --rebuild-xml --no-lidar --headless)

@@ -11,9 +11,6 @@ variable-rotor: false
 # Contact and terrain
 mu-long: 0.9
 mu-lat: 0.05
-contact-k: 10000.0
-contact-c: 200.0
-slip-epsilon: 0.01
 rolling-resistance: 0.01
 ramp-start: 1.5
 ramp-y: 0
@@ -32,3 +29,7 @@ fold-target: -1.6
 pitch-accel-limit: 40
 pitch-min: -0.4363323129985824
 pitch-max: 0.6108652381980153
+
+# Optional scanner (use --lidar-backend cpu without CUDA)
+lidar-enabled: true
+lidar-backend: warp

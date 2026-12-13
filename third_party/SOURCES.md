@@ -7,8 +7,9 @@
   cache and rebuilds all targets. Set `PLDX_SOURCE_DIR` to a prepared firmware
   checkout. CMake prints the selected paths and builds directly from that tree:
   LibXR (including Eigen headers) from `Middlewares/Third_Party/LibXR`, shared
-  modules including Chassis from `Modules/GUET-PLDX/`. Gimbal (including PRBS)
-  remains an exception and prefers `tools/vendor/Gimbal` when present.
+  modules including Chassis and Gimbal from `Modules/GUET-PLDX/`; PRBS is
+  compiled from that Gimbal module. Missing modules fail the build; no vendor
+  source fallback is used.
   No Git or XRobot operation is required. Installed runs need no checkout.
 
 Other dependencies are the host TinyXML2, yaml-cpp, libpng, EGL/OpenGL and X11

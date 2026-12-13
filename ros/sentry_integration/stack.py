@@ -9,7 +9,7 @@ import time
 import yaml
 
 
-def start_stack(output, phase, world, simulator, navigation_fd):
+def start_stack(output, phase, world, simulator, navigation_fd, gamepad=False):
     # Like the upstream entry, allow real contacts to settle before IMU bias
     # initialization. Wait on the actual simulation clock, not elapsed wall time.
     import rclpy
@@ -64,7 +64,8 @@ def start_stack(output, phase, world, simulator, navigation_fd):
     file.write_text(yaml.safe_dump(params))
     script = Path(__file__).resolve().parents[1] / "navigation.launch.py"
     return subprocess.Popen(
-        [os.sys.executable, str(script), str(output), phase, world, str(navigation_fd)],
+        [os.sys.executable, str(script), str(output), phase, world, str(navigation_fd),
+         *(["--gamepad"] if gamepad else [])],
         cwd=output,
         pass_fds=(navigation_fd,),
         env=os.environ,

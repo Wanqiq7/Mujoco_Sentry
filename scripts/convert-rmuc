@@ -132,7 +132,7 @@ provenance = {
     "collision": "rigid dimension-2 MuJoCo flex, 0.5 mm contact radius; no convex hull approximation",
     "physics": {
         "integrator": "implicitfast",
-        "step_seconds": 0.0001,
+        "step_seconds": 0.001,
         "fixed_world_flex_cache": True,
     },
     "license": "Upstream sentry_simulation README does not specify an asset license; no additional rights asserted.",

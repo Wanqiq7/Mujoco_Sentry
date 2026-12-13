@@ -4,14 +4,14 @@
 
 ## 1. 构建
 
-在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、已构建的导航安装目录及依赖齐全的正式工程。包含手柄支持的版本还需 SDL2 开发库。路径不同时，先按 `./build.bash --help` 设置 `PLDX_SOURCE_DIR`、`MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX`。
+在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、已构建的导航安装目录及依赖齐全的正式工程。两个窗口共用 SDL2，构建时需要 SDL2 开发库。路径不同时，先按 `./build.bash --help` 设置 `PLDX_SOURCE_DIR`、`MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX`。
 
 ```sh
 ./build.bash --clean    # 首次验证或排除旧缓存
 ./build.bash            # 日常增量构建；无修改时应无编译任务
 ```
 
-检查日志中的实际源码路径和末尾 `Ready`。程序安装到 `dist/sentry/`，安装时只补齐缺失的运行配置。通用依赖直接使用正式工程；Gimbal（含 PRBS）仍有既有 vendor 例外。正式基准随构建交付，更新正式配置需要重新构建。
+检查日志中的实际源码路径和末尾 `Ready`。程序安装到 `dist/sentry/`，安装时只补齐缺失的运行配置。共享模块（含 Gimbal 与 PRBS）直接使用正式工程的 `Modules/GUET-PLDX/`，缺少源码或接口不兼容时构建失败。正式基准随构建交付，更新正式配置需要重新构建。
 
 ## 2. 启动与切换模式
 

@@ -10,6 +10,9 @@ autonomous_tunnel:
     west_entry: 12.25
   lower_left:
     axis: y
+    # Positive / negative travel: keep all four omni wheels driving on the
+    # concave north approach instead of unloading the sole driving pair.
+    heading_offsets: [0.7853981633974483, 0.7853981633974483]
     east: 10.24
     north_clear: 3.2
     north_entry: 4.35
@@ -61,5 +64,6 @@ spawn:
   yaw: 0.04
   z: 0.11
 spawn_clearance: 0.0
-tunnel_passage_speed: 0.1
+tunnel_passage_speed: 1.5
+tunnel_recovery_max_speed: 2.0
 world: resource/worlds/rmuc_2026_world.sdf

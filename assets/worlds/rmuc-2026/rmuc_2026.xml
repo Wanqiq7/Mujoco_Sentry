@@ -1,5 +1,4 @@
 <mujoco>
-  <option integrator="implicitfast"/>
   <custom><numeric name="sentry_replace_ground" data="1"/></custom>
   <asset><mesh name="rmuc_2026_surface" file="rmuc_2026.obj"/></asset>
   <worldbody>

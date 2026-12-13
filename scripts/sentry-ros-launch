@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""Launch the optional ROS integration without changing the navigation workspace."""
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parents[1]
+modules = root / "share/sentry/ros"
+sys.path.insert(0, str(modules))
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+sys.dont_write_bytecode = True
+from sentry_integration.run import main
+
+raise SystemExit(main())

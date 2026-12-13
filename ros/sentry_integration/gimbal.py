@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, DurabilityPolicy
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, String
 from geometry_msgs.msg import TransformStamped
@@ -24,8 +25,50 @@ from sentry_simulation.folding import (
     SmoothTargets,
     SustainedJointOverspeed,
     joint_feedback_fault,
-    posture_sequence_fault,
 )
+
+
+class DirectFoldSequence(FoldSequence):
+    """Fold without legacy interlocks or the linkage target-error gate."""
+
+    def update(self, stamp, positions):
+        if self.target != "folded":
+            return super().update(stamp, positions)
+        if self.stages is None:
+            self.stages = [("folded", 0.0, 0.0, self.folded_yaw)]
+            self.index, self.stable_since = 0, None
+        desired = {name: 0.0 for name in ACTIVE}
+        desired[BIG_YAW] = self.folded_yaw
+        errors = {name: abs(positions[name] - target) for name, target in desired.items()}
+        # The linkage's absolute target error no longer blocks passage. Keep
+        # real feedback for diagnostics and settling, including both mimics.
+        readiness_error = max(errors["yaw_joint5"], errors[BIG_YAW])
+        measured = tuple(positions[name] for name in desired)
+        if not self.ready:
+            if readiness_error >= 0.01:
+                self.stable_since = None
+            elif self.stable_since is None:
+                self.stable_since = stamp
+                self.low = self.high = measured
+            else:
+                self.low = tuple(min(a, b) for a, b in zip(self.low, measured))
+                self.high = tuple(max(a, b) for a, b in zip(self.high, measured))
+                if max(b - a for a, b in zip(self.low, self.high)) >= 0.001:
+                    self.stable_since = stamp
+                    self.low = self.high = measured
+        self.ready = self.ready or (
+            self.stable_since is not None and stamp - self.stable_since >= 0.25
+        )
+        return desired, dict(
+            target=self.target,
+            stage="folded",
+            ready=self.ready,
+            sim_time_s=stamp,
+            measured_rad=positions,
+            max_error_rad=max(errors.values()),
+            readiness_error_rad=readiness_error,
+            fold_error_rad=max(errors[name] for name in ACTIVE[:3]),
+        )
 
 
 class Gimbal(Node):
@@ -35,13 +78,15 @@ class Gimbal(Node):
             parameter_overrides=[rclpy.parameter.Parameter("use_sim_time", value=True)],
         )
         self.reference = ET.parse(contract["reference_urdf"]).getroot()
-        self.sequence = FoldSequence(
+        self.sequence = DirectFoldSequence(
             self.reference, contract["normal_yaw"], contract["folded_yaw"]
         )
+        self.feedback_limits = contract.get("gimbal_limits", {})
         self.trajectory = None
         self.previous = None
         self.received = None
         self.fault = None
+        self.remote_control = False
         self.overspeed = SustainedJointOverspeed(
             {
                 name: float(
@@ -64,6 +109,11 @@ class Gimbal(Node):
             "/sentry/gimbal/posture",
             lambda m: self.sequence.request(m.data),
             10,
+        )
+        self.create_subscription(
+            Bool, "/sim/gamepad/connected",
+            lambda m: setattr(self, "remote_control", m.data),
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         self.create_subscription(Behavior, "/sentry/behaivor_send", self.behavior, 10)
         self.create_timer(0.1, self.check_stale)
@@ -92,15 +142,23 @@ class Gimbal(Node):
             limit = self.reference.find(f"joint[@name='{name}']/limit")
             if limit is None:
                 limit = self.reference.find("joint[@name='yaw_joint2']/limit")
+            physical = self.feedback_limits.get(name)
+            if physical is not None:
+                # The nominal CAD poses do not define the simulation's travel;
+                # continuous big yaw also has no +/-pi mechanical boundary.
+                limit = physical if physical["limited"] else dict(lower=-math.inf, upper=math.inf)
             self.fault = self.fault or joint_feedback_fault(
                 name, values[name], velocities[name], limit
             )
         if self.previous is not None and stamp < self.previous:
             self.fault = "simulation clock reset; restart the posture process"
         if not self.fault:
-            self.fault = self.overspeed.update(
-                stamp, {n: (values[n], velocities[n]) for n in values}
-            )
+            observed = {n: (values[n], velocities[n]) for n in values}
+            if self.remote_control and self.sequence.target == "normal":
+                # Normal aiming uses firmware's manual speed and limits. The
+                # posture sequencer's transition speed only constrains folding.
+                observed["yaw_joint5"] = (values["yaw_joint5"], 0.0)
+            self.fault = self.overspeed.update(stamp, observed)
         self.received = self.get_clock().now().nanoseconds * 1e-9
         if self.fault:
             self.ready.publish(Bool(data=False))
@@ -119,11 +177,6 @@ class Gimbal(Node):
             )
             return
         desired, state = self.sequence.update(stamp, values)
-        self.fault = posture_sequence_fault(
-            state,
-            {n: (values[n], velocities[n]) for n in values},
-            self.sequence.folded_yaw,
-        )
         state["front_yaw_in_chassis"] = values[BIG_YAW] - self.sequence.normal_yaw
         state["front_frame"] = "gimbal_front"
         if self.fault:
@@ -136,6 +189,14 @@ class Gimbal(Node):
         command = self.trajectory.update(
             desired, 0 if self.previous is None else stamp - self.previous
         )
+        # Normal travel leaves yaw and pitch to the independent firmware gimbal
+        # selector. Readiness depends on the linkage being raised, not on aim.
+        if self.remote_control and self.sequence.target == "normal":
+            raised = float(self.reference.find("joint[@name='yaw_joint2']/limit").get("lower"))
+            state["ready"] = all(abs(values[n] - raised) < .05 for n in ACTIVE[:3])
+            if state["ready"]:
+                state["stage"] = "normal"
+                command = {**command, "yaw_joint2": raised, "yaw_joint5": -raised}
         self.previous = stamp
         targets = JointState()
         targets.header = message.header

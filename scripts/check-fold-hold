@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Check unfolded startup under gravity through the installed run.bash path."""
+import csv
+import math
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+root = Path(__file__).resolve().parents[1]
+for scene in ("template", "rmuc-2026"):
+    with tempfile.TemporaryDirectory(prefix="sentry-fold-hold-") as directory:
+        output = Path(directory) / "hold.csv"
+        subprocess.run(
+            [str(root / "run.bash"), "--headless", "--no-lidar", "--duration", "12",
+             "--csv", str(output), "--scene", scene], cwd=root, check=True,
+        )
+        with output.open() as stream:
+            rows = list(csv.DictReader(stream))
+        assert rows and float(rows[-1]["t_s"]) >= 12, "Incomplete simulation"
+        errors = [abs(float(row["fold_joint_rad"]) + 1.6) for row in rows]
+        assert all(math.isfinite(error) for error in errors), "Nonfinite fold angle"
+        peak = max(errors)
+        steady = max(error for row, error in zip(rows, errors) if float(row["t_s"]) >= 2)
+        print(f"{scene} fold hold: peak={peak:.6f} rad, steady maximum={steady:.6f} rad")
+        assert peak < 0.1, "Fold left the unfolded endpoint tolerance"
+        assert steady < 0.05, "Excessive steady fold holding error"

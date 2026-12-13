@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="sentry_real_patrol">
   <compiler angle="radian" inertiafromgeom="false" autolimits="true" />
-  <option timestep="0.0005" gravity="0 0 -9.81" integrator="RK4" iterations="80" tolerance="1e-9" />
+  <option timestep="0.001" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" iterations="80" tolerance="1e-9" />
   <size njmax="200" nconmax="100" />
   <visual>
     <global azimuth="140" elevation="-26" offwidth="1920" offheight="1080" />

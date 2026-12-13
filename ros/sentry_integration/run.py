@@ -18,17 +18,17 @@ def configure_environment(prefix):
     setup = (
         None
         if os.environ.get("ROS_DISTRO") == "jazzy"
-        else Path("/opt/ros/jazzy/setup.bash")
+        else Path(os.environ.get("ROS_SETUP", "/opt/ros/jazzy/setup.bash"))
     )
     if setup is not None and not setup.is_file():
         raise RuntimeError(
-            "ROS 2 Jazzy is required: /opt/ros/jazzy/setup.bash is missing"
+            f"ROS 2 Jazzy setup file is missing: {setup}"
         )
     if prefix and not (prefix / "local_setup.bash").is_file():
         raise RuntimeError(
             f"Navigation install prefix lacks local_setup.bash: {prefix}"
         )
-    command = 'if [ -n "$1" ]; then source "$1"; fi; if [ -n "$2" ]; then source "$2/local_setup.bash"; fi; exec "$3" "$4" "${@:5}"'
+    command = 'set -e; if [ -n "$1" ]; then source "$1"; fi; if [ -n "$2" ]; then source "$2/local_setup.bash"; fi; exec "$3" "$4" "${@:5}"'
     env = {**os.environ, "SENTRY_ROS_CONFIGURED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     os.execvpe(
         "bash",
@@ -36,7 +36,7 @@ def configure_environment(prefix):
             "bash",
             "-c",
             command,
-            "sentry-ros",
+            "sentry-sim",
             str(setup) if setup else "",
             str(prefix) if prefix else "",
             sys.executable,
@@ -47,7 +47,7 @@ def configure_environment(prefix):
     )
 
 
-def check_dependencies(prefix, phase, world):
+def check_dependencies(prefix, phase, world, rviz=False):
     if os.environ.get("ROS_DISTRO") != "jazzy":
         raise RuntimeError(
             f"Expected ROS_DISTRO=jazzy, got {os.environ.get('ROS_DISTRO')!r}"
@@ -72,6 +72,8 @@ def check_dependencies(prefix, phase, world):
                 packages.append("icp_relocalization")
         if phase in ("navigation", "full"):
             packages.extend(("minco_planner", "minco_controller", "navi2"))
+            if rviz and world == "slalom":
+                packages.append("waypoint_editor")
         for message in messages:
             try:
                 get_message(message)
@@ -150,7 +152,7 @@ def stop_process(process, sig=signal.SIGINT):
         process.wait()
 
 
-def run_epoch(args, simulation_args, output, control, inputs):
+def run_epoch(args, simulation_args, output, control, inputs, view):
     output.mkdir(parents=True, exist_ok=True)
     os.environ.update(
         ROS_LOG_DIR=str(output / "ros-log"),
@@ -163,19 +165,10 @@ def run_epoch(args, simulation_args, output, control, inputs):
     installed = root / "libexec/sentry-ros"
     binary = (args.binary or installed).resolve()
     if not binary.is_file():
-        raise RuntimeError(f"Missing ROS executable: {binary}. Rebuild with ./build.bash.")
-    defaults = []
-    if "--scene" not in simulation_args:
-        defaults += ["--scene", args.world]
-    if args.world == "rmuc-2026":
-        for key, value in (
-            ("--spawn-x", "4.6"),
-            ("--spawn-y", "7.3"),
-            ("--spawn-z", ".143"),
-            ("--spawn-yaw", ".04"),
-        ):
-            if key not in simulation_args:
-                defaults += [key, value]
+        raise RuntimeError(
+            f"ROS executable is missing: {binary}. Rebuild with ./build.bash first."
+        )
+    defaults = ["--scene", args.world]
     # Keep application defaults ahead of an optional trailing --ros-args block.
     options = [
         *([] if args.gui else ["--headless"]),
@@ -230,15 +223,18 @@ def run_epoch(args, simulation_args, output, control, inputs):
                 cwd=output,
                 start_new_session=True,
             )
-        if args.rviz:
+        if view is not None:
             from .visualization import start_rviz
 
-            rviz = start_rviz(output)
+            rviz = start_rviz(output, view)
         if args.phase != "bridge":
             from .stack import start_stack
 
             try:
-                stack = start_stack(output, args.phase, args.world, child, inputs.navigation)
+                stack = start_stack(
+                    output, args.phase, args.world, child, inputs.navigation,
+                    any(flag in simulation_args for flag in ("--gamepad", "--ros-handover")),
+                )
             except RuntimeError:
                 if control["stop"]:
                     return 0
@@ -263,7 +259,8 @@ def run_epoch(args, simulation_args, output, control, inputs):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Optional MuJoCo / ROS 2 Jazzy integration"
+        prog="sentry-sim",
+        description="MuJoCo / ROS 2 Jazzy navigation (navigation.enabled: true)"
     )
     # The packaged integration check invokes this entry without the public launcher.
     parser.add_argument(
@@ -287,12 +284,15 @@ def main():
         "--phase", choices=("bridge", "lio", "navigation", "full"), default="full"
     )
     parser.add_argument(
-        "--world", choices=("simple", "simple-tunnel", "slalom", "rmuc-2026"), default="simple"
+        "--scene", "--world", dest="world",
+        choices=("template", "flat", "simple", "simple-tunnel", "slalom", "rmuc-2026"), default="template"
     )
     args, simulation_args = parser.parse_known_args()
     try:
         if args.world == "slalom" and args.phase == "full":
             raise RuntimeError("Slalom has no legacy tunnel policy; select --phase bridge, lio or navigation")
+        if any(flag in simulation_args for flag in ("--gamepad", "--ros-handover")) and not args.gui:
+            raise RuntimeError("Gamepad input requires --gui")
         if (args.gui or args.rviz) and not os.environ.get("DISPLAY"):
             raise RuntimeError("--gui/--rviz requires a desktop DISPLAY")
         args.output = (args.output or Path(f"output/navigation-{time.time_ns()}")).resolve()
@@ -320,11 +320,22 @@ def main():
                 raise RuntimeError(
                     "--output must be outside the read-only navigation workspace and install prefix"
                 )
-        args.output.mkdir(parents=True, exist_ok=True)
         os.environ.update(PYTHONDONTWRITEBYTECODE="1")
         configure_environment(args.navigation_prefix)
-        check_dependencies(args.navigation_prefix, args.phase, args.world)
+        check_dependencies(args.navigation_prefix, args.phase, args.world, args.rviz)
+        view = None
+        if args.rviz:
+            from ament_index_python.packages import get_package_share_directory
+            from .visualization import navigation_view, sensor_view
+
+            # Resolve once before the epoch loop, including during --preflight.
+            if args.phase in ("navigation", "full"):
+                view = navigation_view(Path(get_package_share_directory("navi2")), args.world)
+            else:
+                view = sensor_view()
         validate_outputs(simulation_args, args.output)
+        args.output.mkdir(parents=True, exist_ok=True)
+        print(f"Navigation output: {args.output}", flush=True)
         before = snapshot(audit_root, dependency_roots)
         save(args.output / "navigation-before.json", before)
         control = {"stop": None, "child": None}
@@ -356,7 +367,7 @@ def main():
                             else args.output / f"epoch-{epoch:03d}"
                         )
                         result = run_epoch(
-                            args, simulation_args, output, control, inputs
+                            args, simulation_args, output, control, inputs, view
                         )
                         if result != RESET_REQUESTED or control["stop"]:
                             break
@@ -384,5 +395,5 @@ def main():
                 result = 2
         return result
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-        print(f"sentry-ros: {error}", file=sys.stderr)
+        print(f"sentry-sim: {error}", file=sys.stderr)
         return 1

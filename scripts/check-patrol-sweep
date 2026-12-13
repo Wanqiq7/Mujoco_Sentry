@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Check world-frame patrol through the installed run.bash entry point."""
+import csv
+import math
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+root = Path(__file__).resolve().parents[1]
+for scene in ("template", "rmuc-2026"):
+    for name, options in (("stationary", []), ("variable-rotor", ["--variable-rotor"])):
+        with tempfile.TemporaryDirectory(prefix="sentry-patrol-") as directory:
+            output = Path(directory) / "patrol.csv"
+            subprocess.run(
+                [str(root / "run.bash"), "--headless", "--no-lidar", "--duration", "12",
+                 "--csv", str(output), "--scene", scene, *options], cwd=root, check=True,
+            )
+            with output.open() as stream:
+                rows = [{key: float(value) for key, value in row.items()}
+                        for row in csv.DictReader(stream)]
+            assert rows and rows[-1]["t_s"] >= 12, "Incomplete simulation"
+            steady = [row for row in rows if row["t_s"] >= 2]
+            values = [value for row in rows for value in row.values()]
+            assert all(math.isfinite(value) for value in values), "Nonfinite patrol telemetry"
+            elapsed = steady[-1]["t_s"] - steady[0]["t_s"]
+            big_rate = math.degrees(sum(
+                math.remainder(after["big_yaw_world_rad"] - before["big_yaw_world_rad"], math.tau)
+                for before, after in zip(steady, steady[1:])
+            ) / elapsed)
+            small_angles = [math.degrees(row["small_yaw_joint_rad"]) for row in steady]
+            yaw_errors = [math.degrees(math.remainder(
+                row["aim_yaw_world_rad"] - row["aim_yaw_ref_world_rad"], math.tau
+            )) for row in steady]
+            yaw_rms = math.sqrt(sum(error ** 2 for error in yaw_errors) / len(yaw_errors))
+            pitch_rms = math.degrees(math.sqrt(sum(
+                (row["gimbal_pitch_rad"] - row["gimbal_pitch_ref_rad"]) ** 2
+                for row in steady
+            ) / len(steady)))
+            fold_error = max(abs(row["fold_joint_rad"] + 1.6) for row in steady)
+            print(f"{scene}/{name}: big world rate={big_rate:.2f} deg/s, "
+                  f"small range=[{min(small_angles):.2f}, {max(small_angles):.2f}] deg, "
+                  f"aim yaw RMS={yaw_rms:.2f} deg, pitch RMS={pitch_rms:.2f} deg, "
+                  f"fold error={fold_error:.5f} rad", flush=True)
+            assert 85 < big_rate < 95, "Big yaw failed to follow the 90 deg/s world patrol"
+            assert -40 < min(small_angles) < -30, "Small yaw negative endpoint outside tolerance"
+            assert 30 < max(small_angles) < 40, "Small yaw positive endpoint outside tolerance"
+            assert yaw_rms < 6, "Excessive world aim yaw tracking error"
+            assert pitch_rms < 1, "Excessive pitch tracking error"
+            assert fold_error < 0.05, "Excessive fold holding error during patrol"
+            if name == "variable-rotor":
+                chassis_speed = sum(abs(row["meas_wz_rad_s"]) for row in steady) / len(steady)
+                assert chassis_speed > 3, "Variable-rotor scenario failed to spin the chassis"

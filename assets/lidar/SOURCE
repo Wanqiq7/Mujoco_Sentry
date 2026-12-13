@@ -4,7 +4,7 @@ Revision: e6b879df4b96daaed30ef10fe02650d29048fa9b
 Pattern: src/mujoco_lidar/scan_mode/mid360.npy
 SHA256: 9fa0165576f0060488254f04bd647a891004d4f4faa6e9b03b69d830c117c9a3
 License: MIT (see LICENSE)
-Native adaptation: native/lidar.cpp reads the original float32 NumPy pattern,
+Native adaptation: native/simulation/lidar.cpp reads the original float32 NumPy pattern,
 advances 24000 angles per 100 ms, transforms local rays through mid360_site,
 and calls MuJoCo mj_multiRay as in upstream core_cpu/mjlidar_cpu.py.
 Application range filter: 0.1 to 40 metres. Standalone scans use a single pose.

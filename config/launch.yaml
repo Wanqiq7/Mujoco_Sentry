@@ -1,7 +1,9 @@
 gui:
   enabled: true
+gamepad:
+  enabled: true  # Interactive windows only.
 navigation:
-  enabled: false
+  enabled: true
 # Optional duration in seconds for bounded runs. Omit to use the program default.
 # duration: 4.5
 experiment:
