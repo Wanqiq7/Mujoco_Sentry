@@ -3,6 +3,9 @@
 #include "model.hpp"
 
 #include <unistd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <yaml-cpp/yaml.h>
 
 #include <cmath>
@@ -106,34 +109,28 @@ uint16_t referee_value(const std::string& value) {
 void load(Config& cfg, const std::filesystem::path& path, std::set<std::string>& explicit_fields) {
   auto doc = YAML::LoadFile(path.string());
   for (auto& [name, member] : fields)
-    if (doc[name] && (!cfg.use_firmware_control || simulation_fields.contains(name))) {
+    if (doc[name] && simulation_fields.contains(name)) {
       cfg.*member = doc[name].as<double>();
       explicit_fields.insert(name);
     }
   if (doc["lidar-backend"]) cfg.lidar_backend = doc["lidar-backend"].as<std::string>();
   if (doc["lidar-enabled"]) cfg.lidar_enabled = doc["lidar-enabled"].as<bool>();
-  if (!cfg.use_firmware_control) {
-    if (doc["coupling-ff"]) cfg.coupling_ff = doc["coupling-ff"].as<bool>();
-    if (doc["power-clipping"]) cfg.power_clipping = doc["power-clipping"].as<bool>();
-    if (doc["pitch-limit"]) cfg.pitch_limit = doc["pitch-limit"].as<bool>();
-  }
   if (doc["variable-rotor"]) cfg.variable_rotor = doc["variable-rotor"].as<bool>();
-  if (!cfg.use_firmware_control && doc["slope-compensation"])
-    cfg.slope_compensation = doc["slope-compensation"].as<bool>();
   if (doc["rotor-seed"]) cfg.rotor_seed = doc["rotor-seed"].as<uint32_t>();
 }
 }  // namespace
 Options options(int argc, char** argv, bool use_firmware_control) {
   Options o;
-  o.config.use_firmware_control = use_firmware_control;
+  o.config.use_firmware_control = true;
+  o.config.firmware_program = std::filesystem::canonical("/proc/self/exe").parent_path() / "sentry-firmware";
   if (use_firmware_control) {
-    o.config.coupling_ff = firmware_coupling_enabled();
+    o.config.coupling_ff = true;
     o.config.power_clipping = true;
     o.config.pitch_limit = true;
   }
   std::optional<uint16_t> referee_power, referee_buffer;
   const auto mark_override = [&](const std::string& field) {
-    if (use_firmware_control) o.config.control_overrides.insert(field);
+    throw std::runtime_error("Formal firmware parameter cannot be overridden: " + field);
   };
   const auto share = std::filesystem::canonical("/proc/self/exe").parent_path().parent_path() /
                      "share/sentry";
@@ -149,6 +146,8 @@ Options options(int argc, char** argv, bool use_firmware_control) {
     throw std::runtime_error("Missing simulation assets: " + o.assets.string());
   std::set<std::string> explicit_fields;
   load(o.config, config_file, explicit_fields);
+  o.config.virtual_wiring = o.assets.parent_path() / "config/virtual_mc02.yaml";
+  o.config.virtual_wiring_snapshot = YAML::Dump(YAML::LoadFile(o.config.virtual_wiring.string()));
   o.config.lidar_pattern = o.assets / "lidar/mid360.npy";
   o.config.lidar_worker = o.assets / "lidar/warp_worker.py";
   const char* home = std::getenv("HOME");
@@ -172,6 +171,7 @@ Options options(int argc, char** argv, bool use_firmware_control) {
              "  --power-clipping|--no-power-clipping --no-slope-compensation\n"
              "  --referee-power-w W --referee-buffer-j J (both required; otherwise signal absent)\n"
              "  --snapshot-dir DIR --render-video FILE --camera iso|top|side|big_yaw --fps N\n"
+             "  --viewer-fps N (window refresh target, default 60; independent of video FPS)\n"
              "  --slope-angle DEG --check --width N --height N --benchmark\n";
       for (const auto& [name, _] : fields) std::cout << "  --" << name << " VALUE\n";
       std::exit(0);
@@ -194,10 +194,14 @@ Options options(int argc, char** argv, bool use_firmware_control) {
     }
     if (key == "startup-model-fd")
       o.config.startup_model.fd = std::stoi(value());
+    else if (key == "startup-wiring-fd")
+      o.config.virtual_wiring_snapshot = YAML::Dump(YAML::LoadFile("/proc/self/fd/" + value()));
+    else if (key == "startup-firmware-fd")
+      o.config.firmware_program = "/proc/" + std::to_string(getpid()) + "/fd/" + value();
     else if (key == "experiment-file")
       o.experiment_file = value();
     else if (key == "nominal-wheel-radius")
-      o.config.nominal_wheel_radius = std::stod(value());
+      throw std::runtime_error("Nominal parameter overrides are no longer supported");
     else if (key == "lidar-backend")
       o.config.lidar_backend = value();
     else if (key == "lidar-python")
@@ -283,6 +287,8 @@ Options options(int argc, char** argv, bool use_firmware_control) {
       o.config.rotor_seed = std::stoul(value());
     else if (key == "fps")
       o.fps = std::stoi(value());
+    else if (key == "viewer-fps")
+      o.viewer_fps = std::stoi(value());
     else if (key == "width")
       o.width = std::stoi(value());
     else if (key == "height")
@@ -310,13 +316,14 @@ Options options(int argc, char** argv, bool use_firmware_control) {
       o.config.pitch_period <= 0 || o.config.small_yaw_amp <= 0 ||
       o.config.pitch_turn_fraction <= 0 || o.config.pitch_turn_fraction > 1 ||
       o.config.move_accel <= 0 || o.config.move_decel <= 0 || o.duration < .001 ||
-      !std::isfinite(o.duration) || o.fps < 1 || o.width < 320 || o.height < 240)
+      !std::isfinite(o.duration) || o.fps < 1 || o.viewer_fps < 1 || o.width < 320 ||
+      o.height < 240)
     throw std::runtime_error(
         "Periods, duration, acceleration and viewport dimensions must be positive; turn fraction "
         "must be (0,1]");
   if (!std::isfinite(o.move_duration) || o.move_duration < 0 || !std::isfinite(o.slope_angle) ||
-      std::abs(o.slope_angle) >= 60 || o.fps > 240 || o.width > 8192 || o.height > 8192 ||
-      (o.width % 2 && !o.video.empty()) || (o.height % 2 && !o.video.empty()))
+      std::abs(o.slope_angle) >= 60 || o.fps > 240 || o.viewer_fps > 240 || o.width > 8192 ||
+      o.height > 8192 || (o.width % 2 && !o.video.empty()) || (o.height % 2 && !o.video.empty()))
     throw std::runtime_error("Invalid duration, slope, frame rate or video dimensions");
   for (const char* name :
        {"wheel-torque-limit", "wheel-speed-limit", "ramp-width",
@@ -343,10 +350,33 @@ Options options(int argc, char** argv, bool use_firmware_control) {
     throw std::runtime_error("--lidar-ply requires lidar-enabled: true");
   o.config.kinematic = o.mode == "kinematic";
   if (o.model_dir.empty()) o.model_dir = o.assets / "cad";
-  if (!o.config.control_overrides.empty()) {
-    std::cerr << "Control tuning experiment; overriding firmware configuration:";
-    for (const auto& field : o.config.control_overrides) std::cerr << ' ' << field;
-    std::cerr << '\n';
+  if (o.config.kinematic) throw std::runtime_error("Full firmware requires dynamics mode");
+  // Keep the executable image alive across desktop Reset, even during a rebuild.
+  // ROS supervisors already supply a sealed startup image.
+  if (!o.config.firmware_program.string().starts_with("/proc/")) {
+    const int fd = memfd_create("startup-firmware", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) throw std::runtime_error("Cannot snapshot the firmware executable");
+    o.config.firmware_snapshot = std::shared_ptr<int>(new int(fd), [](int* handle) {
+      close(*handle); delete handle;
+    });
+    std::ifstream executable(o.config.firmware_program, std::ios::binary);
+    if (!executable) throw std::runtime_error("Cannot read firmware executable");
+    char buffer[65536];
+    while (executable) {
+      executable.read(buffer, sizeof(buffer));
+      const auto size = executable.gcount();
+      ssize_t copied = 0;
+      while (copied < size) {
+        const auto count = write(fd, buffer + copied, size - copied);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) throw std::runtime_error("Cannot copy firmware executable");
+        copied += count;
+      }
+    }
+    if (!executable.eof() || fchmod(fd, 0500) ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK) < 0)
+      throw std::runtime_error("Cannot seal firmware startup image");
+    o.config.firmware_program = "/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(fd);
   }
   return o;
 }
@@ -376,34 +406,13 @@ void record_provenance(const Options& o) {
   text << "configuration-mode: " << (o.experiment_file.empty() ? "baseline" : "experiment")
        << "\nconfiguration-source: embedded\n";
   if (!o.experiment_file.empty()) text << "experiment: " << o.experiment_file << '\n';
-  text << "nominal-wheel-radius: " << o.config.nominal_wheel_radius << '\n'
-       << "nominal-wheel-to-center: " << nominal::wheel_to_center << '\n';
+  text << "application-runtime: full-firmware-process\ncontrol-configuration: official-xrobot-entry\n";
   text << "physics_period_seconds: " << kSimulationPeriodSeconds << '\n';
-  text << "wheel-contact: ellipsoid\n";
-  text << "control-configuration: " << (!o.config.use_firmware_control ? "simulation fixture" :
-      o.config.control_overrides.empty() ? "firmware" : "firmware with tuning overrides") << '\n';
-  text << "model-wheel-reduction: " << kSimWheelReductionRatio << '\n';
-  text << "model-chassis-static-power-loss-w: " << kSimChassisStaticPowerLossW << '\n';
+  text << "virtual-wiring: " << o.config.virtual_wiring.string() << '\n';
+  text << "firmware-program: " << o.config.firmware_program.string() << '\n';
+  text << "wheel-contact: ellipsoid\nrolling-resistance-model: load-dependent-crr\n";
   for (auto [name, member] : fields)
-    if (!o.config.use_firmware_control || simulation_fields.contains(name))
-      text << name << ": " << o.config.*member << '\n';
-  if (o.config.use_firmware_control) {
-    text << "fold-controller: "
-         << (o.config.control_overrides.contains("fold-kp") && o.config.fold_kp > 0 ?
-             "experiment-pd" : "firmware-smc") << '\n';
-    text << "Imported firmware control settings:\n" << firmware_control_configuration();
-    const auto original_precision = text.precision(std::numeric_limits<float>::max_digits10);
-    for (const auto& field : o.config.control_overrides) {
-      text << "control-override." << field << ": ";
-      if (fields.contains(field)) text << static_cast<float>(o.config.*fields.at(field));
-      else if (field == "coupling-ff") text << o.config.coupling_ff;
-      else if (field == "pitch-limit") text << o.config.pitch_limit;
-      else if (field == "power-clipping") text << o.config.power_clipping;
-      else if (field == "slope-compensation") text << o.config.slope_compensation;
-      text << '\n';
-    }
-    text.precision(original_precision);
-  }
+    if (simulation_fields.contains(name)) text << name << ": " << o.config.*member << '\n';
   if (o.config.referee)
     text << "referee-input: scenario\nreferee-power-w: " << o.config.referee->power_limit_w
          << "\nreferee-buffer-j: " << o.config.referee->energy_buffer_j << '\n';
@@ -411,8 +420,7 @@ void record_provenance(const Options& o) {
     text << "referee-input: absent\n";
   text << "rotor-seed: " << o.config.rotor_seed << "\ncoupling-ff: " << o.config.coupling_ff
        << "\npitch-limit: " << o.config.pitch_limit
-       << "\nvariable-rotor: " << o.config.variable_rotor
-       << "\ngamepad: " << o.desktop_gamepad
+       << "\nvariable-rotor: " << o.config.variable_rotor << "\ngamepad: " << o.desktop_gamepad
        << "\nlidar-enabled: " << o.config.lidar_enabled
        << "\nlidar-backend: " << o.config.lidar_backend
        << "\nlidar-segments: " << o.config.lidar_segments
@@ -420,9 +428,9 @@ void record_provenance(const Options& o) {
        << "\nlidar-pattern: " << o.config.lidar_pattern.string()
        << "\npower-clipping: " << o.config.power_clipping
        << "\nslope-compensation: " << o.config.slope_compensation << "\nmode: " << o.mode
-       << "\nscene: " << o.scene.string()
-       << "\nprofile: " << o.move_profile << "\nduration: " << o.duration
-       << "\nmove-duration: " << o.move_duration << "\ncamera: " << o.camera << "\nfps: " << o.fps
+       << "\nscene: " << o.scene.string() << "\nprofile: " << o.move_profile
+       << "\nduration: " << o.duration << "\nmove-duration: " << o.move_duration
+       << "\ncamera: " << o.camera << "\nfps: " << o.fps << "\nviewer-fps: " << o.viewer_fps
        << '\n';
   for (const auto& path : provenance_paths(o)) {
     if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path());
@@ -431,19 +439,9 @@ void record_provenance(const Options& o) {
     if (!output) throw std::runtime_error("Cannot write provenance: " + path.string());
   }
 }
-bool record_control_change(const Options& o, double time, const char* field, bool enabled) {
-  if (!o.config.use_firmware_control) return true;
-  for (const auto& path : provenance_paths(o)) {
-    std::ofstream output(path, std::ios::app);
-    output << "control-configuration-event: t=" << time << " firmware with tuning overrides; "
-           << field << '=' << enabled << std::endl;
-    if (!output) {
-      std::cerr << "Cannot record control change in " << path << '\n';
-      return false;
-    }
-  }
-  std::cerr << "Control tuning experiment; viewer override: " << field << '=' << enabled << '\n';
-  return true;
+bool record_control_change(const Options&, double, const char* field, bool) {
+  std::cerr << "Controlled by the formal firmware configuration: " << field << '\n';
+  return false;
 }
 std::array<double, 2> move_profile(const Options& o, double t) {
   double v = o.config.move_speed, w = 2 * M_PI / 4;
@@ -478,7 +476,7 @@ Recorder::Recorder(const std::filesystem::path& path) {
            "big_yaw_world_rad,aim_yaw_world_rad,aim_yaw_ref_world_rad,"
            "big_yaw_joint_rate_rad_s,small_yaw_joint_rate_rad_s,fold_joint_rate_rad_s,pitch_joint_rate_rad_s,"
            "big_yaw_joint_torque_nm,small_yaw_joint_torque_nm,fold_joint_torque_nm,pitch_joint_torque_nm,"
-           "referee_power_online\n";
+           "referee_power_online,normal_rf_n,normal_lf_n,normal_lb_n,normal_rb_n,firmware_tasks\n";
   // The desktop supervisor and each session share the same file offset.
   // Flush once so a new session never duplicates a buffered CSV header.
   file_ << std::setprecision(12) << std::flush;
@@ -505,7 +503,10 @@ void Recorder::append(const Sample& s) {
         << ',' << s.big_yaw << ',' << s.yaw << ',' << s.yaw_ref;
   for (double rate : s.joint_rate) file_ << ',' << rate;
   for (double torque : s.joint_torque) file_ << ',' << torque;
-  file_ << ',' << s.referee_power_online << '\n';
+  file_ << ',' << s.referee_power_online;
+  for (double normal : s.normal) file_ << ',' << normal;
+  file_ << ',' << s.firmware_tasks;
+  file_ << '\n';
   if (!file_) throw std::runtime_error("CSV write failed");
 }
 }  // namespace sentry

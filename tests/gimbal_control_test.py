@@ -6,18 +6,14 @@ from pathlib import Path
 import sys
 
 import rclpy
-from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import Bool
 import yaml
 
-from mujoco_readiness import MujocoReadiness
 from mujoco_cmd_adapter import MujocoCmdAdapter
-from gamepad_navigation import GamepadNavigation
 from sentry_integration.gimbal import Gimbal
-from sentry_simulation.folding import ACTIVE, BIG_YAW
-from sentry_simulation.readiness_gate import SimulationReadiness
+from sentry_sim_runtime.folding import ACTIVE, BIG_YAW
 
 
 class Capture:
@@ -54,7 +50,7 @@ def check(contract):
     try:
         for i in range(30):
             aiming.feedback(feedback(1.0 + .005 * i))
-        require(aiming.fault is None, f"Valid firmware aim rejected: {aiming.fault}")
+        require(len(aiming.targets.messages) == 30, "Valid firmware aim inhibited command output")
         require(aiming.ready.messages[-1].data, "Raised linkage lost readiness while aiming")
         command = aiming.targets.messages[-1]
         require(abs(command.position[2] + 1.6) < 1e-9 and
@@ -63,8 +59,11 @@ def check(contract):
         require(json.loads(aiming.status.messages[-1].data)['stage'] == 'normal',
                 "Normal manual gimbal stuck in transition")
         aiming.feedback(feedback(1.2, pitch=2.4))
-        require(aiming.fault and 'outside CAD limits' in aiming.fault,
-                "Actual mechanical range violation accepted")
+        require(len(aiming.targets.messages) == 31, "Simulation range monitor stopped targets")
+        aiming.feedback(feedback(.02))
+        require(len(aiming.targets.messages) == 31, "Out-of-order feedback changed targets")
+        aiming.feedback(feedback(1.3))
+        require(len(aiming.targets.messages) == 32, "Out-of-order feedback latched the posture publisher")
     finally:
         aiming.destroy_node()
 
@@ -77,12 +76,13 @@ def check(contract):
             motion.sequence.request(target)
             for i in range(30):
                 motion.feedback(feedback(2.0 + .005 * i, **kwargs))
-            require(motion.fault and f'joint velocity exceeded: {joint}' in motion.fault,
-                    f'{target}: fold transition overspeed was not enforced: {motion.fault}')
+            require(len(motion.targets.messages) == 30,
+                    f'{target}: sustained {joint} speed inhibited posture output')
+            require('fault' not in json.loads(motion.status.messages[-1].data),
+                    f'{target}: sustained {joint} speed produced a simulation fault')
         finally:
             motion.destroy_node()
-    print('ROS gimbal: continuous yaw, actual pitch range, manual aiming readiness, '
-          'posture release and fold overspeed checks passed')
+    print('ROS gimbal: independent manual aiming and uninterrupted posture targets passed')
 
 
 def check_direct_fold(contract):
@@ -105,108 +105,59 @@ def check_direct_fold(contract):
                           pitch_speed=-.3, yaw=.7)
         moving.velocity[-1] = -.3
         node.feedback(moving)
-        require(node.fault is None, f'Concurrent lowering/yaw rejected: {node.fault}')
-        for i in range(61):
+        require(len(node.targets.messages) == 21, 'Concurrent lowering/yaw stopped')
+        for i in range(20):
             arrived = feedback(1.2 + .005 * i, fold=0., pitch=0.,
                                pitch_speed=0., yaw=0.)
             arrived.velocity = [0.] * len(arrived.name)
+            arrived.position[1] = .006 * (-1)**i
             node.feedback(arrived)
-            if i < 50:
+            if i < 16:
                 require(not node.ready.messages[-1].data, 'Settling interval bypassed')
-        require(node.ready.messages[-1].data, 'Measured settled fold did not become ready')
+        require(node.ready.messages[-1].data, 'Mimic vibration blocked measured fold')
+        arrived.header.stamp.nanosec = 510000000
+        arrived.position[0] = -.12
+        node.feedback(arrived)
+        require(not node.ready.messages[-1].data, 'Posture telemetry did not reflect the linkage movement')
+        node.sequence.request("normal")
+        positions = dict(zip(arrived.name, arrived.position))
+        desired, state = node.sequence.update(1.52, positions)
+        require(state['stage'] == 'raise_for_normal', 'Yaw returned before linkage lift')
+        positions["yaw_joint2"] = -.61
+        desired, state = node.sequence.update(1.53, positions)
+        require(state['stage'] == 'normal' and desired[BIG_YAW] == contract["normal_yaw"],
+                'Yaw return did not overlap lift')
     finally:
         node.destroy_node()
     print('Direct fold: recorded stalled pose, concurrent motion, measured completion passed')
 
 
-def check_navigation_startup():
-    gate = MujocoReadiness()
-    try:
-        now = gate.get_clock().now().nanoseconds * 1e-9
-        gate._joint_cb(feedback(now, fold=-1.58962170482, pitch=1.59987063399,
-                                pitch_speed=0.0, yaw=.853052244652))
-        gate._gimbal_cb(String(data=json.dumps(dict(
-            target='normal', stage='raise_for_normal', ready=False,
-            max_error_rad=.067143094083,
-        ))))
-        gate._ground_truth_cb(Odometry())
-        gate._localization_cb(Odometry())
-        # TF transport is independent of the recorded gimbal startup failure.
-        gate._tf_ready = lambda: True
-        require(not SimulationReadiness._gimbal_ready(gate, now),
-                'Fixture no longer reproduces the old startup blocker')
-        require(gate._conditions(now)[0],
-                'Fixed gimbal pose still blocks navigation startup')
-        gate._gimbal['fault'] = 'joint outside CAD limits'
-        require(not gate._conditions(now)[0], 'Gimbal fault ignored')
-        gate._gimbal.pop('fault')
-        gate._gimbal_received_at = now - 2.0
-        require(not gate._conditions(now)[0], 'Stale gimbal feedback ignored')
-        gate._gimbal_received_at = now
-        gate._ground_truth.twist.twist.linear.x = .1
-        require(not gate._conditions(now)[0], 'Moving chassis released startup')
-        gate._ground_truth.twist.twist.linear.x = 0.0
-        gate._localization_received_at = now - 3.0
-        require(not gate._conditions(now)[0], 'Stale localization ignored')
-        gate._localization_received_at = now
-        gate._tf_ready = lambda: False
-        require(not gate._conditions(now)[0], 'Missing map TF ignored')
-        gate._tf_ready = lambda: True
-        gate._joints = None
-        require(not gate._conditions(now)[0], 'Missing joint feedback ignored')
-    finally:
-        gate.destroy_node()
-    print('Navigation startup: fixed gimbal pose gate removed; feedback, faults, '
-          'chassis stability, localization and TF checks passed')
-
-
 def check_motion_forwarding():
     adapter = MujocoCmdAdapter()
-    gate = GamepadNavigation()
     try:
-        adapter._gimbal_topic = '/sentry/gimbal/status'
         adapter._publisher = Capture()
         adapter._body_yaw = lambda: 0.0
-        adapter._now_seconds = lambda: 10.0
-        status = String(data=json.dumps(dict(
-            target='normal', stage='raise_for_normal', ready=False,
-            max_error_rad=.01041209552124478,
-        )))
-        adapter._gimbal_callback(status)
         command = Twist()
-        command.linear.x = .03
-        command.linear.y = .04
-        command.angular.z = .67
+        command.linear.x, command.linear.y, command.angular.z = .03, .04, .67
         adapter._command_callback(command)
         out = adapter._publisher.messages[-1]
         require((out.linear.x, out.linear.y, out.angular.z) == (.03, .04, .67),
-                'Healthy normal gimbal still clears MPC velocity')
-        gate.gimbal(status)
-        gate.require_posture = True
-        gate.inside_clearance = lambda: False
-        require(gate.posture_ready(), 'Gamepad gate still requires fixed normal pose')
-        adapter._gimbal_state['fault'] = 'joint fault'
+                'MPC depends on posture feedback')
+        adapter._passage_owner(Bool(data=True))
+        passage = Twist()
+        passage.linear.x = 1.5
+        adapter._passage_callback(passage)
         adapter._command_callback(command)
-        require(adapter._publisher.messages[-1].linear.x == 0., 'Fault did not stop motion')
-        adapter._gimbal_state.pop('fault')
-        adapter._gimbal_time = 9.0
+        require(adapter._publisher.messages[-1].linear.x == 1.5,
+                'Passage velocity was inhibited or overwritten by the MPC source')
+        adapter._passage_owner(Bool(data=False))
+        require(adapter._publisher.messages[-1].linear.x == 0., 'Passage did not stop on release')
+        adapter._passage_callback(passage)
         adapter._command_callback(command)
-        require(adapter._publisher.messages[-1].linear.x == 0., 'Stale feedback did not stop motion')
-        folded = String(data=json.dumps(dict(target='folded',stage='folded',ready=False)))
-        adapter._gimbal_callback(folded)
-        gate.gimbal(folded)
-        gate.inside_clearance = lambda: True
-        require(not gate.posture_ready(), 'Unfinished fold released tunnel motion')
-        require(not adapter._gimbal_ready(), 'Unfinished fold released passage velocity')
-        before = len(adapter._publisher.messages)
-        adapter._passage_callback(command)
-        require(len(adapter._publisher.messages) == before,
-                'Unfinished fold forwarded passage velocity')
+        require(adapter._publisher.messages[-1].linear.x == .03, 'MPC did not resume on release')
     finally:
-        gate.destroy_node()
         adapter.destroy_node()
-    print('Motion forwarding: nonzero MPC passes normal pose error; fault/stale '
-          'stops and folded passage readiness checks passed')
+    print('ROS cmd adapter: unmodified velocity routing and explicit passage release passed')
 
 
 if __name__ == '__main__':
@@ -214,7 +165,6 @@ if __name__ == '__main__':
     try:
         check(yaml.safe_load(Path(sys.argv[1]).read_text()))
         check_direct_fold(yaml.safe_load(Path(sys.argv[1]).read_text()))
-        check_navigation_startup()
         check_motion_forwarding()
     finally:
         rclpy.shutdown()

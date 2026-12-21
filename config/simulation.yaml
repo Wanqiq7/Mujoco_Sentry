@@ -11,7 +11,7 @@ variable-rotor: false
 # Contact and terrain
 mu-long: 0.9
 mu-lat: 0.05
-rolling-resistance: 0.01
+rolling-resistance: 0.01  # Dimensionless Crr. Wheel contact moment limit = Crr * radius * normal load.
 ramp-start: 1.5
 ramp-y: 0
 ramp-width: 3

@@ -145,20 +145,18 @@ struct View {
     return down;
   }
   void cancel() {
-    if (pad) { pad->poll(false); pad->apply(sim); }
     suppressed = physical_keys();
-    sim.command(0, 0);
+    if (!pad || !pad->engaged()) sim.command(0, 0);
   }
   void input() {
-    if (!window || playback.paused() || !focused) {
-      if (pad) { pad->poll(false); pad->apply(sim); }
-      sim.command(0, 0);
-      return;
-    }
     if (pad) {
-      pad->poll(true);
+      pad->poll();
       pad->apply(sim);
       if (pad->engaged()) return;
+    }
+    if (!window || playback.paused() || !focused) {
+      sim.command(0, 0);
+      return;
     }
     auto held = physical_keys();
     double down[4]{};
@@ -199,34 +197,6 @@ struct View {
         variable = !variable;
         sim.rotor(spin, variable);
         break;
-      case GLFW_KEY_B:
-        if (record_control_change(options, sim.data()->time, "slope-compensation", !slope)) {
-          slope = !slope;
-          sim.slope_compensation(slope);
-        }
-        break;
-      case GLFW_KEY_C:
-        if (record_control_change(options, sim.data()->time, "coupling-ff", !coupling)) {
-          coupling = !coupling;
-          sim.coupling(coupling);
-        }
-        break;
-      case GLFW_KEY_F:
-        freeze = !freeze;
-        sim.freeze_patrol(freeze);
-        break;
-      case GLFW_KEY_L:
-        if (record_control_change(options, sim.data()->time, "pitch-limit", !limit)) {
-          limit = !limit;
-          sim.pitch_limit(limit);
-        }
-        break;
-      case GLFW_KEY_M:
-        ideal = !ideal;
-        sim.kinematic(ideal);
-        cancel();
-        history.clear();
-        break;
       case GLFW_KEY_Q:
         sprint = !sprint;
         break;
@@ -264,7 +234,7 @@ struct View {
     const auto now = std::chrono::steady_clock::now();
     if (window && now >= next_title) {
       char title[192];
-      std::snprintf(title, sizeof(title), "Sentry MuJoCo | C++ | %s request=%.3f,%.3f",
+      std::snprintf(title, sizeof(title), "Sentry MuJoCo | Full firmware | %s request=%.3f,%.3f",
                     playback_status(playback, s.time).c_str(), s.request_vx, s.request_vy);
       glfwSetWindowTitle(window, title);
       next_title = now + std::chrono::milliseconds(100);
@@ -307,9 +277,8 @@ struct View {
              << (pad && pad->engaged() ? "\nWASD: gamepad owns motion" : "\nWASD: world translation")
              << "\nQ: sprint " << sprint
              << "\nP/Space: pause\nR: reset\nO: fixed rotor " << spin << "\nX: variable rotor "
-             << variable << "\nB: slope compensation " << slope << "\nC: coupling feedforward "
-             << coupling << "\nF: freeze patrol " << freeze << "\nL: pitch limits " << limit
-             << "\nM: ideal playback " << ideal
+             << variable
+             << "\nApplication: full firmware (UDS)"
              << "\nMID360 " << (sim.lidar() ? sim.lidar()->backend() : "off") << " hits: " << (sim.lidar() ? sim.lidar()->points().size() : 0)
              << "\nV: camera\nN: step while paused\n, / .: speed   U: unlimited/1x\n\nPitch: "
              << s.pitch * 180 / M_PI
@@ -590,7 +559,8 @@ ViewerExit viewer(Session& sim, const Options& o, Recorder& recorder) {
         if (wall >= o.duration) break;
       }
       v.input();
-      const auto frame_end = now + std::chrono::milliseconds(16);
+      const auto frame_end = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                       std::chrono::duration<double>(1. / o.viewer_fps));
       while (!finished() && std::chrono::steady_clock::now() < frame_end && v.playback.take_step()) {
         if (o.move_profile != "none") {
           auto move = move_profile(o, sim.sample().time);

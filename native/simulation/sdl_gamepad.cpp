@@ -10,6 +10,7 @@ struct SdlGamepad::Impl {
   SDL_GameController* controller = nullptr;
 
   Impl() {
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0)
       throw std::runtime_error(SDL_GetError());
   }
@@ -57,24 +58,25 @@ std::optional<GamepadSample> SdlGamepad::sample() {
   return result;
 }
 
-void FirmwareGamepad::poll(bool active) {
-  const auto sample = active ? device_.sample() : std::nullopt;
+void FirmwareGamepad::poll() {
+  const auto sample = device_.sample();
   input_ = mapping_.update(sample);
   engaged_ |= input_.has_value();
   if (!input_) {
-    status_ = sample ? "CENTER STICKS" : engaged_ ? "OFFLINE / RELAX" : "OFFLINE";
+    status_ = engaged_ ? "OFFLINE / RELAX" : "OFFLINE";
     return;
   }
   status_ = input_->autonomy ? "AUTONAV / " : "MANUAL / ";
   status_ += input_->motion == RemoteInput::Motion::Relax ? "RELAX" :
              input_->motion == RemoteInput::Motion::Follow ? "FOLLOW" : "ROTOR";
-  status_ += input_->vision ? " / VISION" : " / GIMBAL MANUAL";
+  status_ += input_->switch_c == RemoteInput::SwitchPosition::Up ? " / PATROL" :
+             input_->switch_c == RemoteInput::SwitchPosition::Down ? " / VISION" :
+                                                                    " / GIMBAL MANUAL";
   status_ += input_->folded ? " / FOLD" : " / UNFOLD";
 }
 
 bool FirmwareGamepad::autonomy() const {
-  return !engaged_ || (input_ && input_->autonomy &&
-                       input_->motion != RemoteInput::Motion::Relax);
+  return !engaged_ || (input_ && input_->autonomy);
 }
 
 }  // namespace sentry

@@ -1,0 +1,64 @@
+diff -urN original/include/smac_search/smac_planner_2d_simple.hpp smooth/include/smac_search/smac_planner_2d_simple.hpp
+--- original/include/smac_search/smac_planner_2d_simple.hpp	2026-12-13 20:42:32.841900769 +0800
++++ smooth/include/smac_search/smac_planner_2d_simple.hpp	2026-12-16 16:22:52.217994518 +0800
+@@ -157,6 +157,9 @@
+   std::vector<double> esdf_distance_cache_;
+   std::vector<uint32_t> esdf_distance_cache_id_;
+
++  std::string route_model_{"legacy"};
++  bool trace_rejections_{false};
++
+   // Search info
+   SearchInfo search_info_;
+   MotionModel motion_model_;
+diff -urN original/src/smac_search/smac_planner_2d_simple.cpp smooth/src/smac_search/smac_planner_2d_simple.cpp
+--- original/src/smac_search/smac_planner_2d_simple.cpp	2026-12-14 22:41:39.749989998 +0800
++++ smooth/src/smac_search/smac_planner_2d_simple.cpp	2026-12-16 16:22:52.218215565 +0800
+@@ -102,6 +102,13 @@
+     return value;
+   };
+
++  route_model_ = declare_or_get("smac_2d.route_model", std::string("legacy"));
++  if (route_model_ != "legacy" && route_model_ != "smooth") {
++    throw std::invalid_argument("Unsupported SMAC route_model");
++  }
++  trace_rejections_ = declare_or_get("smac_2d.trace_rejections", false);
++  RCLCPP_INFO(node_->get_logger(), "[SMAC 2D] route_model=%s", route_model_.c_str());
++
+   use_esdf_cost_ = declare_or_get("smac_2d.use_esdf_cost", false);
+   esdf_weight_ = static_cast<float>(declare_or_get("smac_2d.esdf_weight", 1.0));
+   esdf_decay_ = static_cast<float>(declare_or_get("smac_2d.esdf_decay", 0.5));
+@@ -259,6 +266,13 @@
+     return 50.0f;
+   }
+
++  // Retain the quadratic term and the original 21x peak without a branch at 128.
++  if (route_model_ != "legacy") {
++    const float square = normalized_cost * normalized_cost;
++    const float fourth = square * square;
++    return 1.0f + 2.0f * square + 18.0f * fourth * fourth;
++  }
++
+   if (cell_cost > 128u) {
+     return 1.0f + 20.0f * (normalized_cost * normalized_cost * normalized_cost);
+   }
+@@ -503,6 +517,19 @@
+     return false;
+   }
+
++  // Optional offline diagnosis. Report only rejected cells actually sampled in this
++  // search. Never query the live map a second time or change the search outcome.
++  if (trace_rejections_ && node_) {
++    std::string rejected;
++    for (size_t i = 0; i < map_size; ++i) {
++      if (esdf_distance_cache_id_[i] == planning_id_ &&
++          std::isfinite(esdf_distance_cache_[i]) && esdf_distance_cache_[i] < collision_distance_) {
++        rejected += " " + std::to_string(i);
++      }
++    }
++    RCLCPP_INFO(node_->get_logger(), "[SMAC 2D] blocked indices:%s", rejected.c_str());
++  }
++
+   // Backtrace (goal -> start). Caller expects reversed ordering.
+   uint64_t index = goal_reached ? goal_reached_index : goal_index;
+   for (;;) {

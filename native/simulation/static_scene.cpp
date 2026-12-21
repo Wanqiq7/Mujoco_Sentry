@@ -93,17 +93,28 @@ void forward_contact_scene(mjModel* m, mjData* d, const ContactUpdate& update) {
   if (m->opt.enableflags & mjENBL_ENERGY) mj_energyVel(m, d);
   mj_forwardSkip(m, d, mjSTAGE_VEL, 0);
 }
-void step_contact_scene(mjModel* m, mjData* d, const ContactUpdate& update) {
+void step_contact_scene(mjModel* m, mjData* d, const ContactUpdate& update,
+                        bool reuse_position_velocity, const PreIntegrateHook& before_integrate) {
   if (m->opt.integrator != mjINT_IMPLICITFAST && m->opt.integrator != mjINT_IMPLICIT)
     throw std::runtime_error("Omni wheel contacts require an implicit integrator");
   if (!update) {
-    mj_step(m, d);
+    if (before_integrate) {
+      mj_step1(m, d);
+      before_integrate(m, d);
+      mj_step2(m, d);
+    } else {
+      mj_step(m, d);
+    }
     return;
   }
   mj_checkPos(m, d);
   mj_checkVel(m, d);
-  forward_contact_scene(m, d, update);
+  if (reuse_position_velocity)
+    mj_forwardSkip(m, d, mjSTAGE_VEL, 0);
+  else
+    forward_contact_scene(m, d, update);
   mj_checkAcc(m, d);
+  if (before_integrate) before_integrate(m, d);
   mj_implicit(m, d);
 }
 }  // namespace sentry

@@ -7,14 +7,17 @@
 
 namespace sentry {
 OmniContact::OmniContact(mjModel* m, const std::array<int, 4>& bodies,
-                         const std::array<int, 4>& dofs, double rolling_friction,
-                         double lateral_friction)
+                         const std::array<int, 4>& dofs, double drive_friction,
+                         double lateral_friction, double rolling_resistance)
     : bodies_(bodies),
       dofs_(dofs),
       geom_wheels_(m->ngeom, -1),
-      rolling_friction_(rolling_friction),
+      drive_friction_(drive_friction),
       lateral_friction_(lateral_friction),
+      rolling_length_(kWheelRadius * rolling_resistance),
       jacobian_(3 * m->nv) {
+  if (!std::isfinite(rolling_resistance) || rolling_resistance < 0)
+    throw std::invalid_argument("rolling-resistance must be finite and nonnegative");
   const char* names[] = {"RF_Wheel_contact", "LF_Wheel_contact", "LB_Wheel_contact",
                          "RB_Wheel_contact"};
   for (int i = 0; i < 4; ++i) {
@@ -22,7 +25,8 @@ OmniContact::OmniContact(mjModel* m, const std::array<int, 4>& bodies,
     if (geom < 0 || m->geom_bodyid[geom] != bodies[i] || m->geom_type[geom] != mjGEOM_ELLIPSOID)
       throw std::runtime_error("Expected ellipsoid wheel contact; regenerate with --rebuild-xml: " +
                                std::string(names[i]));
-    joints_[i] = m->body_jntadr[bodies[i]];
+    // The suspension slide precedes the axle hinge on each wheel.
+    joints_[i] = m->dof_jntid[dofs[i]];
     for (int g = 0; g < m->ngeom; ++g)
       if (m->geom_bodyid[g] == bodies[i] && m->geom_contype[g]) geom_wheels_[g] = i;
   }
@@ -49,7 +53,14 @@ void OmniContact::prepare(const mjModel*, mjData* d) const {
     if (mju_normalize3(rolling) < 1e-8) continue;
     mju_copy3(c.frame + 3, rolling);
     mju_cross(c.frame + 6, c.frame, rolling);
-    c.friction[0] = rolling_friction_;
+    c.friction[0] = drive_friction_;
+    // The second tangent is the axle projected onto the contact plane.
+    // Bound its resisting moment by Crr * radius * instantaneous normal load.
+    if (rolling_length_ > 0) {
+      c.dim = 6;
+      c.friction[2] = c.friction[3] = mjMINMU;
+      c.friction[4] = rolling_length_;
+    }
   }
 }
 
@@ -59,17 +70,19 @@ void OmniContact::measure(const mjModel* m, const mjData* d, int chassis, double
     const auto& c = d->contact[i];
     const int wheel = wheel_for(c);
     if (wheel < 0 || c.efc_address < 0) continue;
-    mjtNum force[6], world_force[3], offset[3], torque[3];
+    mjtNum force[6], world_force[3], world_moment[3], offset[3], torque[3];
     mj_contactForce(m, d, i, force);
     const double sign = c.geom[0] >= 0 && geom_wheels_[c.geom[0]] == wheel ? -1 : 1;
+    mju_mulMatTVec3(world_force, c.frame, force);
+    mju_mulMatTVec3(world_moment, c.frame, force + 3);
     for (int k = 0; k < 3; ++k) {
-      world_force[k] =
-          sign * (force[0] * c.frame[k] + force[1] * c.frame[3 + k] + force[2] * c.frame[6 + k]);
+      world_force[k] *= sign;
+      world_moment[k] *= sign;
       offset[k] = c.pos[k] - d->xipos[3 * chassis + k];
       out[k] += world_force[k];
     }
     mju_cross(torque, offset, world_force);
-    for (int k = 0; k < 3; ++k) out[3 + k] += torque[k];
+    for (int k = 0; k < 3; ++k) out[3 + k] += torque[k] + world_moment[k];
     const double normal = std::max(0., force[0]);
     out[14 + wheel] += normal;
     // Project traction onto the drive tangent.
@@ -86,6 +99,7 @@ void OmniContact::measure(const mjModel* m, const mjData* d, int chassis, double
         sign * normal * speed / std::max(std::abs(d->qvel[dofs_[wheel]] * kWheelRadius), .05);
     for (int k = 0; k < 3; ++k) offset[k] = c.pos[k] - d->xanchor[3 * joints_[wheel] + k];
     mju_cross(torque, offset, world_force);
+    mju_addTo3(torque, world_moment);
     out[6 + wheel] += mju_dot3(torque, d->xaxis + 3 * joints_[wheel]);
   }
   for (int i = 0; i < 4; ++i)

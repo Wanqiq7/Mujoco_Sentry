@@ -17,6 +17,9 @@ Only geometry groups 0/1/2 are scanned; body MID360 is excluded.
 PLY output contains valid returns only, in the world frame, in metres.
 
 Default GPU backend: official mujoco-lidar[warp] Python package, cuda:0.
-assets/lidar/warp_worker.py adapts the native simulator poses to its API.
+assets/lidar/warp_worker.py adapts the native simulator poses to its ray
+intersection kernels using pre-filtered active geometry, SAH mesh BVHs,
+pre-allocated pinned buffers, and CUDA Graphs.
 The upstream worker and native CPU both consume the same pattern/cursor.
-Worker protocol MID4 includes the segment ray count and valid acquisition slots.
+Worker protocol MID5 sends active geom poses in float32 with epoch tags for
+asynchronous segment pipelining and returns float32 hit ranges directly.

@@ -12,7 +12,7 @@ struct Options {
   std::filesystem::path assets, model_dir, xml, csv, snapshot_dir, video, lidar_ply, scene;
   std::string move_profile = "none", mode = "dynamics", camera = "iso";
   double duration = 4.5, move_duration = 8, slope_angle = 0;
-  int fps = 30, width = 1440, height = 900;
+  int fps = 30, viewer_fps = 60, width = 1440, height = 900;
   bool desktop_gamepad = false;
   bool benchmark = false, duration_set = false, resuming = false;
   bool headless = false, generate_only = false, rebuild = false, full_mesh = false,

@@ -8,6 +8,7 @@
 
 #include "app.hpp"
 #include "CMD.hpp"
+#include "HostData.hpp"
 #include "sdl_gamepad.hpp"
 
 namespace {
@@ -15,27 +16,19 @@ void require(bool ok, const char* message) {
   if (!ok) throw std::runtime_error(message);
 }
 bool near(float a, float b) { return std::abs(a - b) < .0001f; }
-void mapping_guards() {
+void mapping_snapshot() {
   sentry::Gamepad mapper;
   sentry::GamepadSample sample;
   sample.right_x = .4f;
   sample.buttons[sentry::GamepadSample::Fold] = true;
-  require(!mapper.update(sample), "Uncentered controller accepted");
-  sample.right_x = 0;
   auto rc = mapper.update(sample);
-  require(rc && !rc->folded, "Held startup button executed");
+  require(rc && rc->folded && near(rc->yaw, -.4f), "Initial stick/button sample was gated");
   sample.buttons.fill(false);
   mapper.update(sample);
   sample.buttons[sentry::GamepadSample::Auto] = true;
   sample.left_y = -.5f;
-  require(!mapper.update(sample)->autonomy, "Auto accepted away from center");
-  sample.buttons.fill(false);
-  sample.left_y = 0;
-  mapper.update(sample);
-  sample.buttons[sentry::GamepadSample::Auto] = true;
-  require(mapper.update(sample)->autonomy, "Centered Auto rejected");
-  sample.left_y = -.5f;
-  require(near(mapper.update(sample)->forward, .5f), "Auto discarded RC axes");
+  rc = mapper.update(sample);
+  require(rc && rc->autonomy && near(rc->forward, .5f), "Auto must forward deflected sticks");
   sample.right_y = std::numeric_limits<float>::quiet_NaN();
   require(!mapper.update(sample), "Nonfinite input accepted");
   sample = {};
@@ -50,13 +43,13 @@ int main(int argc, char** argv) try {
   // Only our virtual device participates, even with a physical pad connected.
   SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,
                           "0xf055/0xf001", SDL_HINT_OVERRIDE);
-  mapping_guards();
+  mapping_snapshot();
   auto options = sentry::options(argc, argv);
   const bool direction_physics = options.scene.empty() || options.scene.filename() == "flat.xml";
   sentry::prepare_model(options);
   sentry::Session sim(options.xml, options.config);
   sentry::FirmwareGamepad pad;
-  pad.poll(true);
+  pad.poll();
   require(!pad.engaged(), "Physical controller was not isolated");
   const auto attach = [] {
     SDL_VirtualJoystickDesc descriptor{};
@@ -73,20 +66,21 @@ int main(int argc, char** argv) try {
   require(id >= 0, "Virtual controller attach failed");
   SDL_Joystick* joystick = SDL_JoystickOpen(id);
   require(joystick, "Virtual controller open failed");
-  LibXR::Topic::ASyncSubscriber<CMD::ChassisControl> chassis("control_state");
+  LibXR::SPSCQueue<CMD::ChassisControl> controls{16};
+  LibXR::Topic::QueuedSubscriber chassis("control_state", controls);
   LibXR::Topic::ASyncSubscriber<CMD::GimbalCMD> gimbal("gimbal_cmd");
   CMD::ChassisControl control{};
   CMD::GimbalCMD aim{};
   auto advance = [&](int count) {
     for (int i = 0; i < count; ++i) {
-      chassis.StartWaiting();
       gimbal.StartWaiting();
       sim.step();
-      if (chassis.Available()) control = chassis.GetData();
+      // FeedRC publishes the previous AI snapshot before FeedAI publishes this tick.
+      while (controls.Size()) controls.Pop(control);
       if (gimbal.Available()) aim = gimbal.GetData();
     }
   };
-  auto poll = [&] { pad.poll(true); pad.apply(sim); advance(20); };
+  auto poll = [&] { pad.poll(); pad.apply(sim); advance(20); };
   auto axis = [&](SDL_GameControllerAxis a, int value) {
     require(SDL_JoystickSetVirtualAxis(joystick, a, value) == 0, "Virtual axis failed");
   };
@@ -96,7 +90,7 @@ int main(int argc, char** argv) try {
     require(SDL_JoystickSetVirtualButton(joystick, button, 0) == 0, "Virtual release failed");
     poll();
   };
-  auto directions = [&](const char* phase) {
+  auto directions = [&](const char* phase, bool folded = false) {
     // RMUC exercises the input/folding chain below. Its spawn terrain can
     // block low-speed translation; use flat and template for direction physics.
     if (!direction_physics) return;
@@ -105,8 +99,9 @@ int main(int argc, char** argv) try {
         {6500, -6500}, {-6500, 6500}, {-6500, -6500}, {6500, 6500}}};
     double max_error = 0;
     for (const auto stick : sticks) {
-      const double heading = sim.sample().big_yaw;
-      // Physical forward/right axes follow big yaw, including the folded pose.
+      // Physical forward/right driving axes stay fixed across folding while
+      // big yaw turns +pi/4 into the folded mechanical slot.
+      const double heading = sim.sample().big_yaw - (folded ? M_PI / 4 : 0.0);
       const double right = stick[0], forward = -stick[1];
       const double expected_x = forward * std::cos(heading) + right * std::sin(heading);
       const double expected_y = forward * std::sin(heading) - right * std::cos(heading);
@@ -138,11 +133,10 @@ int main(int argc, char** argv) try {
   };
   axis(SDL_CONTROLLER_AXIS_RIGHTX, 12000);
   poll();
-  require(!pad.engaged(), "SDL input did not require recenter");
+  require(pad.engaged() && control.rc_online && control.remote_motion == CMD::ChassisMotion::RELAX,
+          "Initial deflected sample did not reach firmware in its default RELAX mode");
   axis(SDL_CONTROLLER_AXIS_RIGHTX, 0);
   poll();
-  require(pad.engaged() && control.rc_online && control.remote_motion == CMD::ChassisMotion::RELAX,
-          "First centered snapshot must be firmware RELAX");
   press(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
   require(control.remote_motion == CMD::ChassisMotion::FOLLOW, "FOLLOW not sent to firmware");
   advance(1200);
@@ -165,7 +159,7 @@ int main(int argc, char** argv) try {
   for (int a = 0; a < 4; ++a) axis(static_cast<SDL_GameControllerAxis>(a), 0);
   poll();
   press(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-  require(pad.input()->autonomy && !pad.input()->vision, "Chassis Auto changed gimbal selector");
+  require(pad.input()->autonomy && pad.input()->switch_c == sentry::RemoteInput::SwitchPosition::Middle, "Chassis Auto changed gimbal selector");
   sim.command_body(.3, -.2, .1);
   advance(30);
   require(control.source == CMD::ControlSource::CTRL_SOURCE_AI, "Fresh navigation not selected");
@@ -182,10 +176,10 @@ int main(int argc, char** argv) try {
           "Normal ROS posture overrode manual gimbal while chassis Auto");
   require(aim.control_mode == CMD::Mode::CMD_OP_CTRL && near(aim.yaw, 9000.f / 32768),
           "Chassis Auto replaced independent gimbal manual input");
-  // Hand off explicitly at the end of the simulated command's 250 ms lifetime.
-  advance(230);
+  // The operator can hand off independently of command expiration.
+  advance(40);
   press(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
-  require(!pad.input()->autonomy && !pad.input()->vision, "Manual chassis changed gimbal selector");
+  require(!pad.input()->autonomy && pad.input()->switch_c == sentry::RemoteInput::SwitchPosition::Middle, "Manual chassis changed gimbal selector");
   advance(70);
   require(control.source == CMD::ControlSource::CTRL_SOURCE_RC &&
               near(control.command.vy, 7000.f / 32768), "Manual selection did not restore RC");
@@ -212,7 +206,7 @@ int main(int argc, char** argv) try {
   advance(8000);
   std::cout << "Fold endpoint=" << sim.sample().fold_joint << '\n';
   require(std::abs(sim.sample().fold_joint) < .1, "Firmware interlock did not finish folding");
-  directions("folded");
+  directions("folded", true);
   press(SDL_CONTROLLER_BUTTON_A);
   require(!control.folded_request, "Unfold request missing from firmware");
   advance(7000);
@@ -233,9 +227,9 @@ int main(int argc, char** argv) try {
   require(SDL_JoystickSetVirtualButton(joystick, SDL_CONTROLLER_BUTTON_DPAD_DOWN, 1) == 0,
           "Reconnect held button failed");
   poll();
-  require(control.rc_online && control.remote_motion == CMD::ChassisMotion::RELAX &&
-              !pad.input()->autonomy && !pad.input()->vision,
-          "Reconnect restored old selectors or executed held button");
+  require(control.rc_online && control.remote_motion == CMD::ChassisMotion::ROTOR &&
+              !pad.input()->autonomy && pad.input()->switch_c == sentry::RemoteInput::SwitchPosition::Middle,
+          "Reconnect did not use new hardware state and default source selectors");
   require(SDL_JoystickSetVirtualButton(joystick, SDL_CONTROLLER_BUTTON_DPAD_DOWN, 0) == 0,
           "Reconnect button release failed");
   poll();
@@ -244,38 +238,33 @@ int main(int argc, char** argv) try {
   sim.command_body(.2, 0, 0);
   advance(20);
   require(control.source == CMD::ControlSource::CTRL_SOURCE_AI, "Reconnect navigation failed");
-  // Exercise expiry separately, with both sticks still deflected.
-  const auto revision = control.control_revision;
+  // Session uses the firmware host tracker and its own timeout constant.
   axis(SDL_CONTROLLER_AXIS_LEFTY, -7000);
   axis(SDL_CONTROLLER_AXIS_RIGHTX, -9000);
-  poll();
-  advance(300);
+  pad.poll();
+  pad.apply(sim);
+  sim.command_body(.2, 0, .1);
+  const auto timeout = Pldx::HostDataLinkDetail::COMMAND_TIMEOUT_MS;
+  advance(timeout - 1);
+  require(control.source == CMD::ControlSource::CTRL_SOURCE_AI && near(control.command.wz, .1),
+          "Navigation expired before the firmware deadline");
+  const auto revision = control.control_revision;
+  advance(1);
   require(control.source == CMD::ControlSource::CTRL_SOURCE_AI &&
               control.control_revision == revision && near(control.command.vx, 0) &&
               near(control.command.vy, 0) && near(control.command.wz, 0) &&
-              !control.command.ff_valid, "Stale navigation must stop without handing off to RC");
-  axis(SDL_CONTROLLER_AXIS_LEFTY, 0);
-  axis(SDL_CONTROLLER_AXIS_RIGHTX, 0);
-  poll();
-  pad.poll(false);
-  pad.apply(sim);
-  advance(20);
-  require(!control.rc_online && !pad.autonomy(), "Pause or focus loss kept remote online");
-  axis(SDL_CONTROLLER_AXIS_RIGHTY, 8000);
-  require(SDL_JoystickSetVirtualButton(joystick, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 1) == 0,
-          "Resume held Auto failed");
-  poll();
-  require(!control.rc_online && !pad.input(), "Resume accepted uncentered sticks");
-  axis(SDL_CONTROLLER_AXIS_RIGHTY, 0);
-  poll();
-  require(control.rc_online && control.remote_motion == CMD::ChassisMotion::RELAX &&
-              !pad.autonomy() && !pad.input()->autonomy,
-          "Resume reused old navigation or executed held Auto");
+              !control.command.ff_valid, "Firmware did not expire navigation while keeping Auto selected");
+  sim.command_body(.2, 0, .1);
+  advance(1);
+  require(near(control.command.wz, .1), "A fresh command did not rearm the firmware tracker");
+  sim.command_body(40., 0, .1);
+  advance(1);
+  require(near(control.command.wz, 0), "Invalid host payload did not disarm the firmware tracker");
   SDL_JoystickClose(joystick);
   require(SDL_JoystickDetachVirtual(reconnected) == 0, "Final virtual detach failed");
   std::cout << (options.scene.empty() ? "template" : options.scene)
             << ": all axes, selectors, firmware arbitration, gimbal targets, "
-            << "fold/unfold, disconnect, reconnect and focus/pause recovery passed\n";
+            << "fold/unfold, disconnect, reconnect and firmware timeout passed\n";
 } catch (const std::exception& e) {
   std::cerr << "gamepad check: " << e.what() << '\n';
   return 1;

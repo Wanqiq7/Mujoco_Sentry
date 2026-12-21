@@ -9,15 +9,15 @@
 
 namespace sentry {
 class Playback;
-// Renders the ROS-owned Session. Input requests are handled by the ROS loop;
-// rendering never advances physics or writes joint/control state.
+// The owner thread handles GLFW input and captures scenes from the Session.
+// A GL thread draws bounded snapshots; it never accesses the model or mjData.
 class RosView {
  public:
-  RosView(Session& sim, Playback& playback, int width, int height);
+  RosView(Session& sim, Playback& playback, int width, int height, int fps = 60);
   ~RosView();
   bool update(bool& reset);
-  bool focused() const;
   void gamepad_status(std::string status);
+  void finish();
 
  private:
   struct Impl;

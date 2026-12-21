@@ -11,7 +11,6 @@ export PYTHONDONTWRITEBYTECODE=1
 source "${ROS_SETUP:-/opt/ros/jazzy/setup.bash}"
 source "${NAVIGATION_PREFIX:-$nav/install}/setup.bash"
 cmake -S "$root" -B "$root/build" -G Ninja \
-    -DPLDX_SOURCE_DIR="${PLDX_SOURCE_DIR:-$HOME/Sentry/PLDX_Template_mc02}" \
     -DMUJOCO_ROOT="${MUJOCO_ROOT:-$HOME/.local/opt/mujoco-4.1.0}" \
     -DSENTRY_NAVIGATION_TEST_INCLUDE="$include" >&2
 cmake --build "$root/build" --target sentry-navigation-check --parallel "${BUILD_JOBS:-2}" >&2

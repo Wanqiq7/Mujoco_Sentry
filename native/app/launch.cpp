@@ -35,6 +35,7 @@ const std::set<std::string_view> value_options = {"--assets",
                                                   "--width",
                                                   "--height",
                                                   "--fps",
+                                                  "--viewer-fps",
                                                   "--lidar-backend",
                                                   "--lidar-python",
                                                   "--lidar-ply",
@@ -74,8 +75,7 @@ void help() {
                "Window: Space pause/resume, N single step, ,/. slower/faster, U unlimited/1x.\n"
                "R resets the session and reopens the window with the original settings.\n"
                "Exit and launch again to load configuration changes.\n"
-               "Experiment: set experiment.enabled to true to read nominal-wheel-radius (metres)\n"
-               "from experiment.yaml next to the selected startup file. Off by default.\n"
+               "Experiment: rmuc-navigation reads the adjacent experiment.yaml.\n"
                "Command-line options override the selected files for this run only.\n"
                "Additional runtime options:\n";
   for (auto name : switches) std::cout << "  " << name << '\n';
@@ -100,28 +100,34 @@ bool enabled(const YAML::Node& config, const char* section, bool fallback) {
 
 // Only this launcher reads the delta. Pass validated values to either backend,
 // not a file to reinterpret after startup.
-std::optional<std::string> experiment_radius(const fs::path& path) try {
+struct Experiment {
+  std::optional<std::string> route;
+};
+
+Experiment read_experiment(const fs::path& path) try {
   const auto docs = YAML::LoadAllFromFile(config_path(path).string());
   if (docs.size() != 1 || !docs.front().IsMap())
     throw std::runtime_error("Expected one mapping of experiment fields");
-  std::optional<std::string> radius;
+  Experiment result;
   for (const auto& entry : docs.front()) {
     if (!entry.first.IsScalar()) throw std::runtime_error("Expected a field name");
     const auto& key = entry.first.Scalar();
-    if (key != "nominal-wheel-radius")
-      throw std::runtime_error(key +
-                               ": not whitelisted; model parameters belong in simulation.yaml");
-    if (radius) throw std::runtime_error(key + ": duplicate field");
-    const auto& value = entry.second;
-    if (!value.IsScalar() || (value.Tag() != "?" && value.Tag() != "tag:yaml.org,2002:float" &&
-                              value.Tag() != "tag:yaml.org,2002:int"))
-      throw std::runtime_error(key + ": expected a number in metres");
-    radius = value.Scalar();
-    const auto metres = sentry::finite_number<float>(*radius);
-    if (!metres || *metres <= 0)
-      throw std::runtime_error(key + ": expected a positive finite number in metres");
+    if (key == "rmuc-navigation") {
+      const auto& route = entry.second;
+      if (result.route || !route.IsMap() || route["profile"].as<std::string>("") != "tunnel-time-v1")
+        throw std::runtime_error(key + ": expected one tunnel-time-v1 profile");
+      std::set<std::string> fields;
+      for (const auto& field : route) {
+        if (!field.first.IsScalar() || !fields.insert(field.first.Scalar()).second)
+          throw std::runtime_error(key + ": invalid or duplicate field");
+      }
+      // Forward a snapshot. The ROS launcher validates the navigation parameters.
+      result.route = YAML::Dump(route);
+      continue;
+    }
+    throw std::runtime_error(key + ": firmware parameter overrides are no longer supported");
   }
-  return radius;
+  return result;
 } catch (const std::exception& error) {
   throw std::runtime_error("Invalid experiment " + path.string() + ": " + error.what());
 }
@@ -168,6 +174,7 @@ int main(int argc, char** argv) try {
   std::optional<bool> gui, gamepad;
   bool interactive = true, handover = false;
   std::optional<std::string> duration, scene;
+  std::string phase = "full";
   std::vector<std::string> arguments;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
@@ -204,6 +211,7 @@ int main(int argc, char** argv) try {
       if (argument == "--snapshot-dir" || argument == "--render-video") interactive = false;
       arguments.emplace_back(argument);
       arguments.push_back(value());
+      if (argument == "--phase") phase = arguments.back();
     } else {
       throw std::runtime_error(
           "Unsupported runtime option: " + std::string(argument) +
@@ -211,7 +219,6 @@ int main(int argc, char** argv) try {
     }
   }
 
-  arguments.insert(arguments.end(), {"--scene", scene.value_or("template")});
   launch = config_path(launch);
   simulation = config_path(simulation);
   bool navigation, experiment;
@@ -234,13 +241,20 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("Invalid launch configuration " + launch.string() + ": " +
                              error.what());
   }
+  // Navigation requires a mapped course. Preserve the empty template for sensor-only runs.
+  if (!scene && navigation && (phase == "full" || phase == "navigation")) scene = "rmuc-2026";
+  arguments.insert(arguments.end(), {"--scene", scene.value_or("template")});
   const auto delta = launch.parent_path() / "experiment.yaml";
   check_outputs(arguments, launch, simulation, delta, navigation);
-  std::optional<std::string> radius;
+  Experiment overrides;
   if (experiment) {
-    radius = experiment_radius(delta);
-    arguments.insert(arguments.end(), {"--experiment-file", delta.string()});
-    if (radius) arguments.insert(arguments.end(), {"--nominal-wheel-radius", *radius});
+    overrides = read_experiment(delta);
+    if (overrides.route && (!navigation || scene != "rmuc-2026" || phase != "full")) {
+      overrides.route.reset();
+      experiment = false;
+    }
+    if (experiment) arguments.insert(arguments.end(), {"--experiment-file", delta.string()});
+    if (overrides.route) arguments.insert(arguments.end(), {"--rmuc-navigation", *overrides.route});
   }
   if (duration) {
     const auto seconds = sentry::finite_number<double>(*duration);
@@ -259,9 +273,9 @@ int main(int argc, char** argv) try {
                              ". Rebuild with ./build.bash.");
   std::cerr << "[launch] launch=" << launch << " simulation=" << simulation
             << " mode=" << (experiment ? "experiment" : "baseline") << " source=embedded"
-            << " overrides=" << (radius ? 1 : 0);
+            << " overrides=" << overrides.route.has_value();
   if (experiment) std::cerr << " experiment=" << delta;
-  if (radius) std::cerr << " nominal-wheel-radius=" << *radius;
+  if (overrides.route) std::cerr << " rmuc-navigation=tunnel-time-v1";
   std::cerr << " gui=" << std::boolalpha << *gui << " navigation=" << navigation;
   if (duration) std::cerr << " duration=" << *duration << "s";
   std::cerr << '\n';

@@ -21,8 +21,10 @@ class NavigationViewTest(unittest.TestCase):
         self.template = self.share / "config/our.rviz"
         self.template.parent.mkdir(parents=True)
         self.base = {
-            "Panels": [{"Class": "rviz_common/Views"}],
-            "Window Geometry": {"Width": 1717, "QMainWindow State": "1234ab"},
+            "Panels": [{"Class": "rviz_common/Views"},
+                       {"Class": "nav2_rviz_plugins/Navigation 2", "Name": "Navigation 2"}],
+            "Window Geometry": {"Width": 1717, "QMainWindow State": "1234ab",
+                                "Navigation 2": {"collapsed": False}},
             "Visualization Manager": {
                 "Global Options": {"Fixed Frame": "map", "Frame Rate": 30},
                 "Tools": [{"Class": "nav2_rviz_plugins/GoalTool"}],
@@ -70,6 +72,12 @@ class NavigationViewTest(unittest.TestCase):
         expected["Visualization Manager"]["Displays"][-1].update(
             Enabled=True, Value=True
         )
+        expected["Visualization Manager"]["Tools"][0] = {
+            "Class": "sentry_rviz/NavigationGoal",
+        }
+        expected["Panels"][-1] = {"Class": "sentry_rviz/NavigationPanel", "Name": "Sentry Navigation"}
+        expected["Window Geometry"] = {"Width": 1717}
+        expected["Visualization Manager"]["Displays"][1]["Name"] = "MPC Controller"
         self.assertEqual(self.render(view), expected)
         self.assertEqual(yaml.safe_load(self.template.read_text()), self.base)
 
@@ -109,5 +117,53 @@ class NavigationViewTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "our.rviz"):
             navigation_view(self.share, "rmuc-2026")
 
+    def test_legacy_controls_are_removed_across_reset_epochs(self):
+        tools = self.base["Visualization Manager"]["Tools"]
+        tools[:] = [
+            {"Class": "rviz_default_plugins/MoveCamera"},
+            {"Class": "nav2_rviz_plugins/GoalTool"},
+            {"Class": "rviz_default_plugins/SetGoal", "Topic": {"Value": "/goal_pose"}},
+            {"Class": "rviz_default_plugins/Select"},
+        ]
+        self.template.write_text(yaml.safe_dump(self.base))
+        view = navigation_view(self.share, "rmuc-2026")
+        for epoch in ("run", "epoch-001"):
+            rendered = self.render(view, epoch)["Visualization Manager"]["Tools"]
+            self.assertEqual([tool["Class"] for tool in rendered], [
+                "rviz_default_plugins/MoveCamera",
+                "sentry_rviz/NavigationGoal",
+                "rviz_default_plugins/Select",
+            ])
+            self.assertNotIn("nav2_rviz_plugins/", yaml.safe_dump(view.config))
+            self.assertEqual(sum(p["Class"] == "sentry_rviz/NavigationPanel"
+                                 for p in view.config["Panels"]), 1)
+        self.assertEqual(yaml.safe_load(self.template.read_text()), self.base)
+
+    def test_controls_are_added_when_missing_and_migration_is_idempotent(self):
+        self.base["Visualization Manager"].pop("Tools")
+        self.template.write_text(yaml.safe_dump(self.base))
+        first = self.render(navigation_view(self.share, "rmuc-2026"))
+        self.assertEqual(first["Visualization Manager"]["Tools"],
+                         [{"Class": "sentry_rviz/NavigationGoal"}])
+        self.template.write_text(yaml.safe_dump(first))
+        self.assertEqual(self.render(navigation_view(self.share, "rmuc-2026"), "again"), first)
+
     def test_light_view_needs_no_navigation_share(self):
-        self.assertIn("Visualization Manager", self.render(sensor_view()))
+        config = self.render(sensor_view())
+        self.assertNotIn("nav2_rviz_plugins/", yaml.safe_dump(config))
+        self.assertNotIn("sentry_rviz/NavigationPanel", yaml.safe_dump(config))
+        self.assertEqual([t["Class"] for t in config["Visualization Manager"]["Tools"]],
+                         ["rviz_default_plugins/MoveCamera", "rviz_default_plugins/Select"])
+
+    def test_retired_nav2_server_displays_are_removed_recursively(self):
+        group = self.base["Visualization Manager"]["Displays"][1]
+        group["Displays"] = [
+            {"Class": "rviz_default_plugins/Map", "Topic": {"Value": "/global_costmap/costmap"}},
+            {"Class": "rviz_default_plugins/Map", "Topic": {"Value": "/local_costmap/costmap"}},
+            {"Class": "rviz_default_plugins/Path", "Topic": {"Value": "/plan"}},
+            {"Class": "rviz_default_plugins/Path", "Topic": {"Value": "/mpc_predict_path"}},
+        ]
+        self.template.write_text(yaml.safe_dump(self.base))
+        result = self.render(navigation_view(self.share, "rmuc-2026"))
+        topics = [d["Topic"]["Value"] for d in result["Visualization Manager"]["Displays"][1]["Displays"]]
+        self.assertEqual(topics, ["/global_costmap/costmap", "/mpc_predict_path"])

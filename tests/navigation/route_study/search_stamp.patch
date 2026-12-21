@@ -1,0 +1,44 @@
+--- a/src/minco_core/minco_planner.cpp
++++ b/src/minco_core/minco_planner.cpp
+@@ -1243,2 +1243,4 @@
+   }
++  // Keep the timestamp of the search across visualization refreshes.
++  const auto search_stamp = node_.lock()->now();
+   std::vector<geometry_msgs::msg::PoseStamped> planned_path;
+@@ -1258,2 +1260,5 @@
+     planned_path.back().pose.orientation = goal.pose.orientation;
++  }
++  for (auto & pose : planned_path) {
++    pose.header.stamp = search_stamp;
+   }
+@@ -1793,7 +1798,9 @@
+     nav_msgs::msg::Path astar_path_msg;
+     {
+       std::lock_guard<std::mutex> path_lock(path_mutex_);
+-      astar_path_msg.header.stamp = rclcpp::Clock().now();
++      if (!latest_global_path_.empty()) {
++        astar_path_msg.header.stamp = latest_global_path_.front().header.stamp;
++      }
+       astar_path_msg.header.frame_id = output_frame_;
+       astar_path_msg.poses = latest_global_path_;
+     }
+--- a/src/minco_core/visualizer.cpp
++++ b/src/minco_core/visualizer.cpp
+@@ -33,6 +33,7 @@
+   candidate_path_vis_pub_ = node->create_publisher<nav_msgs::msg::Path>(
+     "/minco_candidate_path_vis", rclcpp::QoS(rclcpp::KeepLast(1)).transient_local());
+
++  RCLCPP_INFO(node->get_logger(), "Route study: A* search stamps enabled");
+   // A* guide path
+   astar_path_vis_pub_ = node->create_publisher<nav_msgs::msg::Path>(
+     "/astar_path_vis", rclcpp::QoS(rclcpp::KeepLast(1)).transient_local());
+@@ -260,8 +261,5 @@
+   // 1. A* Path
+   if (astar_path_vis_pub_ && !vis_astar_path_.poses.empty()) {
+-    vis_astar_path_.header = header;
+-    for (auto & p : vis_astar_path_.poses) {
+-      p.header = header;
+-    }
++    // Preserve the global search time across visualization refreshes.
+     astar_path_vis_pub_->publish(vis_astar_path_);
+   }

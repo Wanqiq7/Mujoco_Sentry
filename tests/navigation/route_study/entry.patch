@@ -1,0 +1,63 @@
+--- a/sentry_sim_runtime/tunnel_navigation.py
++++ b/sentry_sim_runtime/tunnel_navigation.py
+@@ -39,6 +39,17 @@
+         self.name = name
+         self.tunnel = tunnel
+         self.direction = direction
++
++
++def entry_velocity(speed, lateral, to_clear, error, across_rate):
++    # Brake lateral motion before reaching the centre line. Blend out over
++    # the last 20 cm before the clearance line. Leave reverse recovery alone.
++    if to_clear <= 0. or speed <= 0.:
++        return speed, lateral
++    blend = min(1., to_clear / .2)
++    braking = max(-.7, min(.7, 4.5 * error - .85 * across_rate))
++    cap = .75 if abs(error) > .04 or abs(across_rate) > .2 else 1.05
++    return speed + blend * (min(speed, cap) - speed), lateral + blend * (braking - lateral)
+
+
+ def yaw_of(pose):
+@@ -70,6 +81,8 @@
+         self._tf = Buffer()
+         self._listener = TransformListener(self._tf, self)
+         self._odom_stamp = None
++        self._sample_y = None
++        self._rate_y = 0.
+         self._speed = 0.
+         self._gimbal = None
+         self._global_path = (-1, ())
+@@ -95,6 +108,7 @@
+         self.create_subscription(Path, "/astar_path_vis", self._global_path_cb, 1)
+         self.get_logger().info("Autonomous tunnel navigation is enabled")
+         self.get_logger().info("Bounded detour recheck enabled")
++        self.get_logger().info("Entry damping enabled")
+
+     def _accept_goal(self, _request):
+         if not self._nav.server_is_ready() or not self._goal_lock.acquire(blocking=False):
+@@ -141,6 +155,13 @@
+         pose = self._estimated_pose()
+         if pose is None:
+             raise PassageFailed("localized chassis pose unavailable during tunnel navigation")
++        stamp = self._odom_stamp
++        y = pose.position.y
++        if self._sample_y is None or not 0. <= stamp - self._sample_y[0] <= .15:
++            self._sample_y, self._rate_y = (stamp, y), 0.
++        elif stamp - self._sample_y[0] >= .035:
++            self._rate_y = (y - self._sample_y[1]) / (stamp - self._sample_y[0])
++            self._sample_y = (stamp, y)
+         return pose
+
+     def _set_passage_owner(self, active):
+@@ -322,6 +343,11 @@
+             if control.recoveries != previous_recoveries:
+                 self.get_logger().info(
+                     f"Passage progress stopped; retreating for traction recovery {control.recoveries}/5"
++                )
++            if tunnel is self.tunnels.get("home_left") and direction == 1 and speed > 0.:
++                speed, lateral = entry_velocity(
++                    speed, lateral, tunnel.west_clear - along, tunnel.cross_track_center - across,
++                    self._rate_y,
+                 )
+             world_x, world_y = tunnel.map_coordinates(speed, lateral)
+             command = Twist()

@@ -36,6 +36,9 @@ CMakeUserPresets.json
 
 # Local simulation outputs.
 /output/
+/outputs/
+/.marscode/
+/firmware/
 /renders/
 /validation/
 /sentry.xml
@@ -109,4 +112,15 @@ ci/
 /tests/*
 !/tests/gamepad_control_test.cpp
 !/tests/gimbal_control_test.py
+!/tests/sensor_step_test.cpp
+!/tests/wheel_contact_test.cpp
+!/tests/sensor_timing_test.py
 !/tests/navigation/
+!/tests/free_fall/
+!/tests/free_fall/README.md
+!/tests/full_runtime_test.py
+!/native/full/README.md
+
+!/tests/full_session_test.cpp
+!/tests/full_startup_test.cpp
+!/tests/full_input_probe.cpp

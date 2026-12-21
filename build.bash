@@ -3,15 +3,17 @@ set -eo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./build.bash [--clean | --help]
+Usage: ./build.bash [--clean | --full-firmware | --help]
 
 Build incrementally in build/ and install the simulator and ROS integration to dist/sentry/.
   --clean  Reset the CMake cache and rebuild all targets. Keep installed user settings.
+  --full-firmware  Build and test the complete generated application with the headless
+                   virtual MC02 runtime in build-full/ (no ROS dependency).
 
 Environment overrides:
   BUILD_JOBS        Parallel build jobs (default: 4).
   BUILD_TYPE        CMake build type (default: Release).
-  PLDX_SOURCE_DIR   Firmware checkout (default: $HOME/Sentry/PLDX_Template_mc02).
+  Firmware source is fixed at firmware/.
   MUJOCO_ROOT       MuJoCo SDK (default: $HOME/.local/opt/mujoco-4.1.0).
   ROS_SETUP         ROS Jazzy setup file (default: /opt/ros/jazzy/setup.bash).
   NAVIGATION_PREFIX Navigation install (default: $HOME/Sentry/navi_minco_bit_jazzy/install).
@@ -29,7 +31,7 @@ if (( $# > 1 )); then
 fi
 
 case "${1-}" in
-    ''|--clean) ;;
+    ''|--clean|--full-firmware) ;;
     -h|--help)
         usage
         exit 0
@@ -45,12 +47,22 @@ build_dir="$workspace_dir/build"
 install_dir="$workspace_dir/dist/sentry"
 build_jobs=${BUILD_JOBS:-4}
 build_type=${BUILD_TYPE:-Release}
-firmware_dir=${PLDX_SOURCE_DIR:-"$HOME/Sentry/PLDX_Template_mc02"}
+firmware_dir="$workspace_dir/firmware"
 mujoco_dir=${MUJOCO_ROOT:-"$HOME/.local/opt/mujoco-4.1.0"}
 
 [[ "$build_jobs" =~ ^[1-9][0-9]*$ ]] || fail 'BUILD_JOBS must be a positive integer.'
-[[ -d "$firmware_dir" ]] || fail "Firmware directory not found: $firmware_dir; set PLDX_SOURCE_DIR."
+[[ -d "$firmware_dir" ]] || fail "Firmware directory not found: $firmware_dir; run ./scripts/restore-firmware.bash."
 [[ -r "$mujoco_dir/include/mujoco/mujoco.h" ]] || fail "MuJoCo SDK not found under $mujoco_dir; set MUJOCO_ROOT."
+
+if [[ "${1-}" == --full-firmware ]]; then
+    cmake -S "$workspace_dir/native/full" -B "$workspace_dir/build-full" \
+        "-DMUJOCO_ROOT=$mujoco_dir" \
+        "-DCMAKE_BUILD_TYPE=$build_type"
+    cmake --build "$workspace_dir/build-full" --parallel "$build_jobs"
+    ctest --test-dir "$workspace_dir/build-full" --output-on-failure
+    cmake --install "$workspace_dir/build-full" --prefix "$workspace_dir/dist/full-firmware"
+    exit 0
+fi
 
 ros_setup=${ROS_SETUP:-/opt/ros/jazzy/setup.bash}
 navigation_prefix=${NAVIGATION_PREFIX:-"$HOME/Sentry/navi_minco_bit_jazzy/install"}
@@ -69,8 +81,8 @@ done
 cmake_args=(
     "-DCMAKE_BUILD_TYPE=$build_type"
     -DSENTRY_WITH_ROS=ON
+    "-DSENTRY_NAVIGATION_PREFIX=$(realpath -- "$navigation_prefix")"
     -DPython3_EXECUTABLE=/usr/bin/python3
-    "-DPLDX_SOURCE_DIR=$(realpath -- "$firmware_dir")"
     "-DMUJOCO_ROOT=$(realpath -- "$mujoco_dir")"
 )
 if command -v ccache >/dev/null 2>&1; then
@@ -108,4 +120,6 @@ rm -f -- "$build_dir/generated/firmware_provenance.hpp" \
     {"$build_dir","$install_dir/share/sentry/provenance"}/{control-sources.sha256,source-state.txt}
 printf '[build] Install to %s\n' "$install_dir"
 cmake --install "$build_dir" --prefix "$install_dir"
+# Retired stateless RViz workaround; navigation_control owns goals and state.
+rm -f -- "$install_dir/share/sentry/ros/rviz_goal_bridge.py"
 printf '[build] Ready: %s/bin/sentry-sim\n' "$install_dir"

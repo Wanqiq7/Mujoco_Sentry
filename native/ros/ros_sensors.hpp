@@ -18,7 +18,7 @@ class RosSensors {
   rclcpp::Publisher<livox_ros_driver2::msg::CustomMsg>::SharedPtr lidar_;
   rclcpp::Publisher<ros_interfaces::msg::YawJointState>::SharedPtr yaw_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joints_;
-  int accel_, gyro_, orientation_, joint_;
+  int gyro_, orientation_, joint_;
   size_t scans_ = 0;
 };
 }  // namespace sentry

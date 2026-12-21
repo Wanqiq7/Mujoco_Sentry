@@ -21,7 +21,7 @@ RosSensors::RosSensors(rclcpp::Node& node, Session& sim, const std::filesystem::
   joints_ = node.create_publisher<sensor_msgs::msg::JointState>("/sim/gimbal/joint_states", 100);
   auto* m = sim.model();
   auto* d = sim.data();
-  accel_ = sensor_address(m, "lidar_accelerometer");
+  (void)sensor_address(m, "lidar_accelerometer");
   gyro_ = sensor_address(m, "lidar_gyroscope");
   orientation_ = sensor_address(m, "lidar_orientation");
   joint_ = mj_name2id(m, mjOBJ_JOINT, "360_ref_ref1_frame");
@@ -47,8 +47,10 @@ RosSensors::RosSensors(rclcpp::Node& node, Session& sim, const std::filesystem::
   for (int i = 0; i < 3; ++i) offset[i] = d->xanchor[3 * joint_ + i] - d->xpos[3 * base + i];
   mju_mulMatTVec3(pivot, d->xmat + 9 * base, offset);
   for (int i = 0; i < 3; ++i) offset[i] = d->site_xpos[3 * site + i] - d->xanchor[3 * joint_ + i];
-  mju_mulMatTVec3(arm, d->xmat + 9 * base, offset);
-  mju_mulMatTMat(rotation, d->xmat + 9 * base, d->site_xmat + 9 * site, 3, 3, 3);
+  // Installation geometry is relative to the yaw mount at any startup angle.
+  const auto* mount_rotation = d->xmat + 9 * m->jnt_bodyid[joint_];
+  mju_mulMatTVec3(arm, mount_rotation, offset);
+  mju_mulMatTMat(rotation, mount_rotation, d->site_xmat + 9 * site, 3, 3, 3);
   double rpy[3] = {std::atan2(rotation[7], rotation[8]),
                    std::asin(std::clamp(-rotation[6], -1., 1.)),
                    std::atan2(rotation[3], rotation[0])};
@@ -65,7 +67,10 @@ RosSensors::RosSensors(rclcpp::Node& node, Session& sim, const std::filesystem::
   contract["blind_center"] = vector(arm);
   contract["origin_xyz"] = vector(d->site_xpos + 3 * site);
   contract["origin_yaw"] = std::atan2(d->site_xmat[9 * site + 3], d->site_xmat[9 * site]);
-  contract["scan_mode"] = "10 segments of 10 ms per frame, acquisition pose per segment";
+  contract["publish_lidar_segments"] = sim.lidar() && sim.lidar()->publishes_segments();
+  contract["scan_mode"] = sim.lidar() && sim.lidar()->publishes_segments()
+      ? "one 10 ms segment per ROS packet, acquisition pose per segment"
+      : "10 segments of 10 ms per frame, acquisition pose per segment";
   std::ofstream file("sensor-contract.yaml");
   file << contract;
   if (!file) throw std::runtime_error("Cannot write sensor-contract.yaml");
@@ -85,9 +90,10 @@ void RosSensors::publish(Session& sim) {
   imu.angular_velocity.x = d->sensordata[gyro_];
   imu.angular_velocity.y = d->sensordata[gyro_ + 1];
   imu.angular_velocity.z = d->sensordata[gyro_ + 2];
-  imu.linear_acceleration.x = d->sensordata[accel_];
-  imu.linear_acceleration.y = d->sensordata[accel_ + 1];
-  imu.linear_acceleration.z = d->sensordata[accel_ + 2];
+  const auto accel = sim.imu_linear_acceleration();
+  imu.linear_acceleration.x = accel[0];
+  imu.linear_acceleration.y = accel[1];
+  imu.linear_acceleration.z = accel[2];
   imu_->publish(imu);
   ros_interfaces::msg::YawJointState yaw;
   yaw.header.stamp = time;

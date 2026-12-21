@@ -1,0 +1,85 @@
+# RMUC 2026 全局规划对照
+
+工程的 config/experiment.yaml 已配置 tunnel-time-v1。直接使用 ./run.bash --scene rmuc-2026 --phase full 验证整套实验。下文 run.py 做分组对照时，记录器会生成关闭 experiment 的独立启动文件，避免叠加工程配置。输出中的 case.json 和 run.json 记录各次实际选择。
+
+从 MuJoCo 仓库根目录运行。沿用上级导航测试的依赖与 ROS 隔离要求。每次运行使用新目录和独占的本机 ROS 域。默认起点为 (4.6, 7.3)，目标为 (21.049, 9.819)，朝向为零。种子只控制 rotor，定位和调度仍有波动。
+
+构建脚本只在指定的新目录中复制导航工程的 minco_planner 源码、应用补丁并运行测试。每次仿真复制一份导航安装目录，替换副本的参数文件和可选共享库。保留的软链接仍依赖原安装。运行前应确认安装产物与源码版本配套。
+
+```bash
+source /opt/ros/jazzy/setup.bash
+export NAVIGATION_ROOT="$HOME/Sentry/navi_minco_bit_jazzy"
+source "$NAVIGATION_ROOT/install/setup.bash"
+export ROS_DOMAIN_ID=107 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+unset ROS_DISCOVERY_SERVER ROS_STATIC_PEERS
+tools=tests/navigation/route_study
+out=$(mktemp -d "$PWD/output/routes-XXXXXX")
+
+for k in 6.0 10.0 10.5 11.0; do
+    python3 "$tools/run.py" "$out/k-$k" --scale "$k"
+done
+
+bash "$tools/build.bash" "$out"
+lib="$out/build/libminco_planner.so"
+python3 "$tools/run.py" "$out/smooth" --library "$lib" --model smooth
+python3 "$tools/run.py" "$out/time" --library "$lib" --model time --timing "$tools/timing.yaml"
+python3 "$tools/run.py" "$out/delay" --library "$lib" --model time --timing "$tools/timing-delay.yaml"
+python3 "$tools/diagnose.py" "$out/smooth" "$out/time"
+python3 "$tools/summarize.py" "$out"
+```
+
+导航工程原生提供 `smac_2d.route_model` 时，构建脚本沿用导航源码和 `test_route_cost`，仅旧版需要 `continuous.patch` 和 `time.patch`。对照原生模型可将上述 `lib` 改成 `$NAVIGATION_ROOT/install/minco_planner/lib/libminco_planner.so`。运行前核对实际参数和日志中的模型名。带 `--recheck` 的试验仍使用构建脚本生成的库，确保带搜索时间戳。
+
+用新的运行目录名和 `--seed 2` 或 `--seed 3` 重复。若使用其他工作区，同时传入 `--prefix "$NAVIGATION_ROOT/install"`。原始代价组可加 `--library "$lib"` 开启搜索拒绝记录。使用 `python3 tests/navigation/route_study/measure.py "$out/smooth"` 可重新从原始记录计分。
+
+## 代价与评价
+
+- 原始模式保留 128 两侧的分段代价。连续模式在可通行格使用 1 + 2u² + 18u⁸，u 为栅格代价除以 252，保持 1 至 21 的范围。静态禁行判断与动态距离场碰撞检查仍在评分之前执行。
+- 时间模式用巡航速度将含净空偏好的步长和启发式转换为时间单位，在跨过隧道中线的边上加一次方向相关的增量。增量来自入口至驶离的耗时减去平路基准耗时，取近似值。反向参数为对称估计。所得数值用于排序，不能当作已校准的到达时刻。
+- timing-delay.yaml 在本任务左上向东一项额外计入 8 秒。这是依据首轮差异设置的敏感性实验，包含后续折返风险，不可当作通用过洞时间。没有修改车辆速度和控制时序。
+- 计时从发出原目标到原目标成功，失败单独保留。每次仿真从启动算起最多 49 秒。记录器的单洞字段仅供兼容，本实验不要求通过特定隧道。以 route-report.json 和 results.csv 为准。若启动、观测或记录不完整，排查 console.log 并保留失败记录。
+- 接触使用原生 1 ms 轨迹。洞顶、侧壁按原测试几何分类，另列非轮体接触的累计毫秒数及最大穿透深度。这两种统计可重叠。时间短或终点误差小均不能证明无碰撞。
+- diagnose.py 使用当前地图的右上通道范围，检查单次搜索中已被动态距离场拒绝的格子是否切断八邻接通路。当前导航库在单次搜索中固定距离场和变换。日志仅包含格心距离拒绝，连接边、夹角和未访问区域仍会影响可达性。
+
+## 出洞后的绕行复查（显式仿真实验）
+
+使用上文构建脚本生成的新库。实验库在搜索开始时记录仿真时钟，并在 /astar_path_vis 的定时重发中保留该时刻。只有加 --recheck 才在副本中替换隧道协调逻辑。每次会创建同级 sim-<运行名> 目录，保留运行用的仿真安装和配置。原始安装及外部源码不变。版本不匹配时应重新构建，不能用普通可视化消息的发布时间判定搜索是否更新。
+
+```bash
+python3 "$tools/test_recheck.py" -v
+for seed in 1 2 3; do
+    python3 "$tools/run.py" "$out/recheck-$seed" --seed "$seed" --recheck \
+        --library "$lib" --model time --timing "$tools/timing.yaml"
+done
+python3 "$tools/diagnose.py" "$out"/recheck-*
+python3 "$tools/summarize.py" "$out"
+```
+
+其他目标使用单独的输出父目录，在每条 run.py 命令中加相同的 --goal，例如 --goal 20.45 10.9。比较相同目标、种子、库及 timing.yaml 有无 --recheck 时的原目标成功率、全程用时、实走里程、停滞与重规划次数。接触明细保留供排查通行受阻的样本。另保留未替换库的 6.0 组作正式配置对照。汇总中 unstamped 为早期未修正重复发布的原型。
+
+- 每次发子目标时记录提交时间。只处理不早于该提交且比上次搜索新的路径，沿用原有首尾位置核验。时间戳是同一仿真时钟内的近似关联，不能替代跨进程的目标 ID。
+- 只在已出洞、未受过洞控制、当前不在洞内、子导航已确认取消且规划需要切换隧道时复查。路径同时超过直线距离两倍且多出 6 米才触发。接近入口时若出现同类绕行，也重新请求原始目标。没有强制通过特定通道。
+- 每个原目标最多四次，依次暂停 0.40、0.65、0.95、1.20 秒。计划暂停结束时刻须在最近一次出洞后 5 秒内，搜索和取消本身另耗时。暂停中响应取消。预算耗尽后恢复原路线交接逻辑。没有清除障碍或放松静态与动态碰撞判断。
+- 如果某方向入口曾接近失败，后来前往另一入口的全新规划明确要先经过它，且子任务已确认取消，可向规划器再申请这个入口一次。每个原目标共一次，独立于出洞暂停预算。只在洞外、未接管过洞控制、该方向未完成时生效。单纯的通道依赖循环不触发。仍须重新规划到入口，原目标和过洞条件保持不变。可在 `console.log` 检索 `Retrying` 核对是否实际触发。
+
+## 距离场采样与左上入口
+
+导航库原生支持格心采样时，两种构建方式均直接链接该实现，运行格心测试并记录日志标记。在旧版导航库上，只有加 --center 才会替换副本中的两个 ROGMap 源文件。要求当前工程的 ROGMap 静态库、已安装头文件和源码配套。test_field_centres 检查两种插值、通道两侧净空、横向封堵及边缘采样。--entry 只影响左上隧道由西向东的接近段，使用仿真里程计求横向速度，提前制动，在最后 20 cm 逐步恢复原指令。对照入口制动时使用同一实验库分别启用和省略 --entry。原生支持格心采样后，省略 --center 也不会恢复旧的偏移采样。--fine-map 是可选的 4 cm 动态栅格敏感性实验，全局先验仍为 5 cm。
+
+```bash
+tools=tests/navigation/route_study
+work=$(mktemp -d "$PWD/output/portal-XXXXXX")
+bash "$tools/build.bash" "$work" --center
+case_dir="$work/both-2"
+python3 "$tools/observe.py" "$case_dir" &
+observer=$!
+python3 "$tools/run.py" "$case_dir" --library "$work/build/libminco_planner.so" \
+    --model time --timing "$tools/timing.yaml" --recheck --entry --seed 2
+wait "$observer"
+python3 "$tools/portal_metrics.py" "$case_dir" > "$work/results.csv"
+python3 "$tools/replay.py" "$case_dir" > "$work/replay.csv"
+```
+
+observe.py 只读订阅 ROGMap 栅格、占据点与 TF，将 7 至 38 仿真秒内的样本写入同名 .npz。每次运行用不同的无扩展名目录。回放采用出左上后首次路径交接所对应搜索前 0.5 秒至后 2 秒的完整观测，在相同的静态和动态掩膜上重建距离场，并以 0.321 米为阈值比较右上开口的八邻接连通性。时间窗内的连续帧相关，不能独立计作成功试次。可视化采样与规划器的内部快照存在时差。走其他路线时本项回放不适用。
+
+portal_metrics.py 可接收多个目录。入口统计采用实际接触点，范围从西侧入口线前 0.4 米至顶板西沿（不含），横向各扩展 0.1 米。没有完成左上通行的记录留空，不能当作零接触。全程的侧壁、洞顶事件和非轮体接触仍单独统计。入口控制基于仿真真值，仅用于此处的闭环试验。

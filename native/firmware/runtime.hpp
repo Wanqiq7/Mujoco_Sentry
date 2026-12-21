@@ -11,11 +11,13 @@ namespace sentry {
 // retains its stack, including subscribers and wakeup state, between ticks.
 class Runtime {
  public:
-  Runtime();
+  explicit Runtime(uint64_t initial_time_us = 1000);
   ~Runtime();
   Runtime(const Runtime&) = delete;
   Runtime& operator=(const Runtime&) = delete;
   void tick(uint64_t time_us);
+  // Drain ready work, including tasks created by the application entry.
+  void settle(uint64_t time_us);
   void set_time(uint64_t time_us);
   void stop();
   void capture_threads(bool value) { capturing_ = value; }

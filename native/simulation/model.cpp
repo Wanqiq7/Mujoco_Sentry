@@ -1,4 +1,5 @@
 #include "model.hpp"
+#include "../full/model_additions.hpp"
 
 #include <mujoco/mujoco.h>
 #include <tinyxml2.h>
@@ -6,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -147,7 +149,7 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
     if (auto* axis = joint->FirstChildElement("axis");
         axis && std::string(target->Name()) == "joint")
       target->SetAttribute("axis", attr(axis, "xyz").c_str());
-    if (name == "yaw_joint2" || name == "yaw_joint5") {
+    if (name == "yaw_joint2" || name == "yaw_joint4" || name == "yaw_joint5") {
       target->SetAttribute("solreflimit", "0.001 1");
       target->SetAttribute("solimplimit", "0.99 0.999 0.001");
     }
@@ -228,7 +230,7 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
     for (int wheel = 0; wheel < 4; ++wheel) {
       const char* names[] = {"RF_Wheel", "LF_Wheel", "LB_Wheel", "RB_Wheel"};
       auto* body = named(worldbody, "body", names[wheel]);
-      const auto axis = attr(required(body, "joint"), "axis");
+      const auto axis = attr(named(body, "joint", "360_joint" + std::to_string(wheel + 1)), "axis");
       std::istringstream axis_values(axis);
       std::ostringstream position, size;
       double component;
@@ -245,14 +247,17 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
       collision->SetAttribute("contype", 1);
       collision->SetAttribute("conaffinity", 2);
       collision->SetAttribute("condim", 3);
-      collision->SetAttribute("solref", "0.008 1");
-      collision->SetAttribute("solimp", "0.92 0.98 0.002");
+      // Let the compliant roller, not an average with the rigid terrain,
+      // determine the normal response. Stiffen progressively under load.
+      collision->SetAttribute("priority", 1);
+      collision->SetAttribute("solref", "0.025 1");
+      collision->SetAttribute("solimp", "0.70 0.95 0.004");
       body->InsertEndChild(collision);
     }
 
     // CAD mechanism surfaces still collide independently of the wheels.
     for (const auto* name : {"360_base", "yaw_base", "yaw_link1", "big_pitch", "yaw_link3",
-                             "yaw_link4", "small_pitch", "MID360"}) {
+                             "yaw_link4", "small_pitch"}) {
       auto* body = named(worldbody, "body", name);
       auto* visual = body ? body->FirstChildElement("geom") : nullptr;
       if (!visual) continue;
@@ -263,6 +268,55 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
       collision->SetAttribute("conaffinity", 2);
       body->InsertEndChild(collision);
     }
+    // Use an oriented box aligned with the 37 deg tilted MID360 housing rather than
+    // a single convex hull over the high-triangle visual mesh.
+    if (auto* body = named(worldbody, "body", "MID360")) {
+      auto* collision = scene.NewElement("geom");
+      collision->SetAttribute("name", "MID360_world_collision");
+      collision->SetAttribute("type", "box");
+      collision->SetAttribute("size", "0.0329 0.0367 0.0303");
+      collision->SetAttribute("pos", "-0.00571 0.00342 -0.00758");
+      collision->SetAttribute("euler", "0 0.6457718232379019 0");
+      collision->SetAttribute("group", 3);
+      collision->SetAttribute("contype", 1);
+      collision->SetAttribute("conaffinity", 2);
+      body->InsertEndChild(collision);
+    }
+    // Guard against non-adjacent self-collision between the tilted MID360 and small gimbal.
+    auto* contact = scene.RootElement()->FirstChildElement("contact");
+    if (!contact) {
+      contact = scene.NewElement("contact");
+      scene.RootElement()->InsertEndChild(contact);
+    }
+    auto* pair = scene.NewElement("pair");
+    pair->SetAttribute("geom1", "small_pitch_world_collision");
+    pair->SetAttribute("geom2", "MID360_world_collision");
+    contact->InsertEndChild(pair);
+  }
+  // Optional RMUC traffic adds a lidar-visible obstacle, never a second navigation stack.
+  if (const char* traffic = std::getenv("SENTRY_RMUC_TRAFFIC")) {
+    const std::string mode(traffic);
+    if (world_file.filename() != "rmuc_2026.xml" || (mode != "moving" && mode != "park" && mode != "oncoming"))
+      throw std::runtime_error("Expected RMUC 2026 with moving, park or oncoming traffic");
+    tinyxml2::XMLDocument cart;
+    load(cart, world_file.parent_path() / "traffic.xml");
+    for (auto section : {"worldbody", "actuator"}) {
+      auto* part = required(cart.RootElement(), section)->FirstChildElement();
+      auto* clone = part->DeepClone(&scene)->ToElement();
+      if (mode == "oncoming" && clone->Attribute("name", "red_cart")) {
+        clone->SetAttribute("pos", "8.95 5.45 .050");
+        required(clone, "joint")->SetAttribute("axis", "-1 0 0");
+      }
+      required(scene.RootElement(), section)->InsertEndChild(clone);
+    }
+    auto* key = required(required(scene.RootElement(), "keyframe"), "key");
+    key->SetAttribute("qpos", (attr(key, "qpos") + " 0").c_str());
+    // Start time, travel duration and distance. Seal with the startup model for reset.
+    auto* schedule = scene.NewElement("numeric");
+    schedule->SetAttribute("name", "red_motion");
+    schedule->SetAttribute("data", mode == "oncoming" ? "11.25 4.5 3.95" :
+                                   mode == "moving" ? "11.8 12 1.8" : "11.8 1.2 .9");
+    custom->InsertEndChild(schedule);
   }
   double start = terrain.start, height = 0;
   const std::array<const char*, 3> sections = {"gentle", "main", "platform"};
@@ -290,5 +344,6 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
   if (!output.parent_path().empty()) fs::create_directories(output.parent_path());
   if (scene.SaveFile(output.c_str()) != tinyxml2::XML_SUCCESS)
     throw std::runtime_error("Cannot write model: " + output.string());
+  full::add_rotors(output);
 }
 }  // namespace sentry

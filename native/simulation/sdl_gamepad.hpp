@@ -22,10 +22,10 @@ class Session;
 
 // Both viewers submit the same complete RC snapshot to the firmware session.
 // Once a controller has taken ownership, losing it keeps the RC link offline
-// until a fresh, centered sample arrives; it never resumes an old AI command.
+// until the device reconnects and firmware receives a new RC snapshot.
 class FirmwareGamepad {
  public:
-  void poll(bool active);
+  void poll();
   void apply(Session& sim) const;
   bool engaged() const { return engaged_; }
   bool autonomy() const;

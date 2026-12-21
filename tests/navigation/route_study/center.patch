@@ -1,0 +1,85 @@
+--- a/src/rog_map/query_adapter.cpp
++++ b/src/rog_map/query_adapter.cpp
+@@ -307,14 +307,18 @@
+     return recorded(makeResult(*snap, QueryStatus::FIELD_UNINITIALIZED));
+   }
+
+-  const double px = (pos.x() - snap->origin_x) / snap->resolution;
+-  const double py = (pos.y() - snap->origin_y) / snap->resolution;
+-  const int ix = static_cast<int>(std::floor(px));
+-  const int iy = static_cast<int>(std::floor(py));
+-  if (ix < 0 || iy < 0 || ix >= snap->width - 1 || iy >= snap->height - 1) {
++  const double gx = (pos.x() - snap->origin_x) / snap->resolution;
++  const double gy = (pos.y() - snap->origin_y) / snap->resolution;
++  if (!(gx >= 0.0 && gx < snap->width && gy >= 0.0 && gy < snap->height)) {
+     return recorded(makeResult(*snap, QueryStatus::OUT_OF_MAP));
+   }
+
++  // EDT samples are at cell centres. Extend the first/last sample
++  // across its outer half-cell without extrapolating past the map.
++  const double px = std::clamp(gx - 0.5, 0.0, snap->width - 1.0);
++  const double py = std::clamp(gy - 0.5, 0.0, snap->height - 1.0);
++  const int ix = std::min(static_cast<int>(px), snap->width - 2);
++  const int iy = std::min(static_cast<int>(py), snap->height - 2);
+   const double fx = px - static_cast<double>(ix);
+   const double fy = py - static_cast<double>(iy);
+
+@@ -331,6 +335,8 @@
+     return recorded(makeResult(*snap, QueryStatus::INTERPOLATION_FAILED));
+   }
+
++  if (gx < 0.5 || gx > snap->width - 0.5) grad.x() = 0.0;
++  if (gy < 0.5 || gy > snap->height - 0.5) grad.y() = 0.0;
+   clampResult(*snap, dist, grad);
+   if (!std::isfinite(dist) || !grad.allFinite()) {
+     return recorded(makeResult(*snap, QueryStatus::NONFINITE_OUTPUT));
+--- a/src/rog_map/field_layer.cpp
++++ b/src/rog_map/field_layer.cpp
+@@ -213,16 +213,20 @@
+     return;
+   }
+
+-  const double px = (pos.x() - origin_.x()) / resolution_;
+-  const double py = (pos.y() - origin_.y()) / resolution_;
+-  const int ix = static_cast<int>(std::floor(px));
+-  const int iy = static_cast<int>(std::floor(py));
+-  if (ix < 0 || iy < 0 || ix >= width_ - 1 || iy >= height_ - 1) {
++  const double gx = (pos.x() - origin_.x()) / resolution_;
++  const double gy = (pos.y() - origin_.y()) / resolution_;
++  if (!(gx >= 0.0 && gx < width_ && gy >= 0.0 && gy < height_)) {
+     dist = max_distance_;
+     grad.setZero();
+     return;
+   }
+
++  // EDT samples are at cell centres. Extend the first/last sample
++  // across its outer half-cell without extrapolating past the map.
++  const double px = std::clamp(gx - 0.5, 0.0, width_ - 1.0);
++  const double py = std::clamp(gy - 0.5, 0.0, height_ - 1.0);
++  const int ix = std::min(static_cast<int>(px), width_ - 2);
++  const int iy = std::min(static_cast<int>(py), height_ - 2);
+   const double fx = px - static_cast<double>(ix);
+   const double fy = py - static_cast<double>(iy);
+   const size_t w = static_cast<size_t>(width_);
+@@ -258,8 +262,8 @@
+       grad.setZero();
+       return;
+     }
+-    grad.x() = dd_dx_pix / resolution_;
+-    grad.y() = dd_dy_pix / resolution_;
++    grad.x() = (gx < 0.5 || gx > width_ - 0.5) ? 0.0 : dd_dx_pix / resolution_;
++    grad.y() = (gy < 0.5 || gy > height_ - 0.5) ? 0.0 : dd_dy_pix / resolution_;
+     grad.z() = 0.0;
+     if (!grad.allFinite()) {
+       grad.setZero();
+@@ -300,8 +304,8 @@
+
+   const double dd_dx_pix = (1.0 - fy) * (d10 - d00) + fy * (d11 - d01);
+   const double dd_dy_pix = (1.0 - fx) * (d01 - d00) + fx * (d11 - d10);
+-  grad.x() = dd_dx_pix / resolution_;
+-  grad.y() = dd_dy_pix / resolution_;
++  grad.x() = (gx < 0.5 || gx > width_ - 0.5) ? 0.0 : dd_dx_pix / resolution_;
++  grad.y() = (gy < 0.5 || gy > height_ - 0.5) ? 0.0 : dd_dy_pix / resolution_;
+   grad.z() = 0.0;
+   if (!grad.allFinite()) {
+     grad.setZero();

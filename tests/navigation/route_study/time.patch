@@ -1,0 +1,132 @@
+diff -urN smooth/include/smac_search/passage_time.hpp planner/include/smac_search/passage_time.hpp
+--- smooth/include/smac_search/passage_time.hpp	1970-01-01 08:00:00.000000000 +0800
++++ planner/include/smac_search/passage_time.hpp	2026-12-16 16:26:42.255798823 +0800
+@@ -0,0 +1,53 @@
++#pragma once
++
++#include <cmath>
++#include <stdexcept>
++#include <vector>
++
++namespace minco_planner::smac
++{
++// A passage is an oriented transverse segment in the search map. Charge its
++// incremental time once when the edge crosses the midpoint, not on every cell.
++struct PassageTime
++{
++  bool along_y;
++  double midpoint;
++  double low;
++  double high;
++  double forward_s;
++  double reverse_s;
++
++  double delay(double x, double y, double nx, double ny) const
++  {
++    const double a = along_y ? y : x;
++    const double b = along_y ? ny : nx;
++    if ((a < midpoint) == (b < midpoint)) {
++      return 0.0;
++    }
++    const double fraction = (midpoint - a) / (b - a);
++    const double cross = along_y ? x + fraction * (nx - x) : y + fraction * (ny - y);
++    return cross >= low && cross <= high ? (b > a ? forward_s : reverse_s) : 0.0;
++  }
++
++  static std::vector<PassageTime> parse(const std::vector<double> & values)
++  {
++    if (values.empty() || values.size() % 6 != 0) {
++      throw std::invalid_argument("Expected passage tuples: axis, midpoint, low, high, +s, -s");
++    }
++    for (double v : values) {
++      if (!std::isfinite(v)) {
++        throw std::invalid_argument("Non-finite passage parameter");
++      }
++    }
++    std::vector<PassageTime> result;
++    for (size_t i = 0; i < values.size(); i += 6) {
++      const double * p = values.data() + i;
++      if ((p[0] != 0.0 && p[0] != 1.0) || p[2] >= p[3] || p[4] < 0 || p[5] < 0) {
++        throw std::invalid_argument("Invalid passage bounds, direction or time");
++      }
++      result.push_back({p[0] == 1.0, p[1], p[2], p[3], p[4], p[5]});
++    }
++    return result;
++  }
++};
++}  // namespace minco_planner::smac
+diff -urN smooth/include/smac_search/smac_planner_2d_simple.hpp planner/include/smac_search/smac_planner_2d_simple.hpp
+--- smooth/include/smac_search/smac_planner_2d_simple.hpp	2026-12-16 16:22:52.217994518 +0800
++++ planner/include/smac_search/smac_planner_2d_simple.hpp	2026-12-16 16:26:42.282325314 +0800
+@@ -24,6 +24,7 @@
+
+ #include "smac_search/constants.hpp"
+ #include "smac_search/types.hpp"
++#include "smac_search/passage_time.hpp"
+
+ #include "rclcpp_lifecycle/lifecycle_node.hpp"
+ #include "rog_map/map_query_interface.hpp"
+@@ -159,6 +160,8 @@
+
+   std::string route_model_{"legacy"};
+   bool trace_rejections_{false};
++  double cruise_mps_{1.0};
++  std::vector<PassageTime> passages_;
+
+   // Search info
+   SearchInfo search_info_;
+diff -urN smooth/src/smac_search/smac_planner_2d_simple.cpp planner/src/smac_search/smac_planner_2d_simple.cpp
+--- smooth/src/smac_search/smac_planner_2d_simple.cpp	2026-12-16 16:22:52.218215565 +0800
++++ planner/src/smac_search/smac_planner_2d_simple.cpp	2026-12-16 16:26:42.282545613 +0800
+@@ -103,7 +103,15 @@
+   };
+
+   route_model_ = declare_or_get("smac_2d.route_model", std::string("legacy"));
+-  if (route_model_ != "legacy" && route_model_ != "smooth") {
++  cruise_mps_ = 1.0;
++  passages_.clear();
++  if (route_model_ == "time") {
++    cruise_mps_ = declare_or_get("smac_2d.cruise_mps", 1.5);
++    if (!std::isfinite(cruise_mps_) || cruise_mps_ <= 0.0) {
++      throw std::invalid_argument("Invalid SMAC cruise speed");
++    }
++    passages_ = PassageTime::parse(declare_or_get("smac_2d.passages", std::vector<double>{}));
++  } else if (route_model_ != "legacy" && route_model_ != "smooth") {
+     throw std::invalid_argument("Unsupported SMAC route_model");
+   }
+   trace_rejections_ = declare_or_get("smac_2d.trace_rejections", false);
+@@ -398,7 +406,9 @@
+     return false;
+   }
+
+-  const float step_cardinal = static_cast<float>(costmap_resolution_);
++  // Time mode uses seconds for both g and the octile lower bound. Other
++  // modes retain the original distance units. All extra costs are nonnegative.
++  const float step_cardinal = static_cast<float>(costmap_resolution_ / cruise_mps_);
+   const float step_diagonal = step_cardinal * 1.41421356237f;
+   const float D = step_cardinal;
+   const float D2 = step_diagonal;
+@@ -455,6 +465,10 @@
+     }
+
+     const float g_current = g_score_[current_i];
++    double wx = 0.0, wy = 0.0;
++    if (!passages_.empty()) {
++      map_->mapToWorld(cx_u, cy_u, wx, wy);
++    }
+
+     // 8-connected neighbors: (dx,dy,cost)
+     // No division/mod in the inner neighbor expansion loop.
+@@ -495,4 +509,12 @@
+         tentative_g += step_cost * getESDFPotentialCost(nx, ny);
+       }
++
++      if (!passages_.empty()) {
++        double next_x, next_y;
++        map_->mapToWorld(nx, ny, next_x, next_y);
++        for (const auto & passage : passages_) {
++          tentative_g += static_cast<float>(passage.delay(wx, wy, next_x, next_y));
++        }
++      }
+
+       if (visited_[neighbor_i] != planning_id_ || tentative_g < g_score_[neighbor_i]) {

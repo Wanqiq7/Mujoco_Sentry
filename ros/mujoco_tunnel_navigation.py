@@ -1,72 +1,31 @@
 #!/usr/bin/env python3
 """MuJoCo passage attitudes on top of the installed navigation sequencer."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 import math
+import sys
 
 import rclpy
-from geometry_msgs.msg import Twist
-from nav2_msgs.action import NavigateToPose
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
-from sentry_simulation.tunnel_navigation import PassageFailed, Tunnel, TunnelNavigation, wrap, yaw_of
+from sentry_sim_runtime.tunnel_geometry import PassageTunnel
+if __name__ == "__main__" and sys.argv[1:2] == ["--tunnel-time"]:
+    sys.argv.pop(1)
+    from sentry_sim_runtime.tunnel_navigation_time import TunnelNavigation
+else:
+    from sentry_sim_runtime.tunnel_navigation import TunnelNavigation
 
 
-@dataclass(frozen=True)
-class PassageTunnel(Tunnel):
-    # Front-heading offsets from the travel axis, ordered positive / negative.
-    # Geometry and world velocity still use Tunnel's unmodified coordinates.
-    heading_offsets: tuple[float, float] = (0.0, 0.0)
-
-    def __post_init__(self):
-        super().__post_init__()
-        if len(self.heading_offsets) != 2 or any(
-            not math.isfinite(angle) or abs(angle) > math.pi / 2
-            for angle in self.heading_offsets
-        ):
-            raise ValueError("Passage heading offsets require two finite angles within pi/2")
-
-    def heading(self, direction):
-        return wrap(super().heading(direction) + self.heading_offsets[direction < 0])
-
-
-class PassageControl:
-    """Center and align before the ramp, then preserve lateral control authority."""
-
-    def __init__(self, inside=False, maximum_speed=2.0):
-        self.entered = inside
-        self.maximum_speed = maximum_speed
-        self.progress = None
-        self.progress_time = None
-        self.retreat_target = None
-        self.recoveries = 0
-
-    def command(self, heading_error, center_error, speed, *, along=None, now=None):
-        was_entered = self.entered
-        if abs(heading_error) <= .015 and abs(center_error) <= .01:
-            self.entered = True
-        direction = 1 if speed > 0 else -1
-        if along is not None:
-            if (self.progress is None or (self.entered and not was_entered)
-                    or direction * (along - self.progress) > .04):
-                self.progress, self.progress_time = along, now
-            if self.retreat_target is not None and direction * (along - self.retreat_target) <= 0:
-                self.retreat_target = None
-                self.entered = False
-                self.progress, self.progress_time = along, now
-            if self.entered and self.retreat_target is None and now - self.progress_time > 2.0:
-                self.recoveries += 1
-                if self.recoveries > 5:
-                    raise PassageFailed("tunnel traction recovery limit reached")
-                self.retreat_target = along - direction * .3
-        yaw_rate = max(-.4, min(.4, 20.0 * heading_error))
-        lateral = max(-.2, min(.2, 2.0 * center_error))
-        factors = (1.0, 2/3, 4/3, 13/15, 17/15, 1.0)
-        velocity = direction * min(self.maximum_speed, abs(speed) * factors[self.recoveries])
-        if self.retreat_target is not None:
-            velocity = -direction * .4
-        elif not self.entered or abs(heading_error) >= .12:
-            velocity = 0.0
-        return velocity, lateral, yaw_rate
+# Physical pillar-opening calibration for RMUC-2026 tunnels (world.yaml is pinned
+# byte-for-byte to the upstream bundle). Using +-pi/4 heading offsets engages all
+# four omni wheels on tunnel ramps and centers the folded gimbal gun-barrel envelope
+# symmetrically between the actual mesh pillars.
+_QUARTER_TURN = math.pi / 4.0
+RMUC_PASSAGE_CALIBRATION = {
+    "home_left": dict(center_override=13.41, heading_offsets=(_QUARTER_TURN, _QUARTER_TURN)),
+    "lower_right": dict(center_override=1.48, heading_offsets=(_QUARTER_TURN, _QUARTER_TURN)),
+    "lower_left": dict(center_override=9.90, heading_offsets=(-_QUARTER_TURN, _QUARTER_TURN)),
+    "upper_right": dict(center_override=19.25, heading_offsets=(-_QUARTER_TURN, _QUARTER_TURN)),
+}
 
 
 class MujocoTunnelNavigation(TunnelNavigation):
@@ -78,61 +37,17 @@ class MujocoTunnelNavigation(TunnelNavigation):
         if not math.isfinite(self._recovery_max_speed) or self._recovery_max_speed < self._passage_speed:
             raise ValueError("tunnel_recovery_max_speed must be finite and at least the passage speed")
         for name, tunnel in self.tunnels.items():
-            offsets = self.declare_parameter(
+            offsets = tuple(self.declare_parameter(
                 f"tunnels.{name}.heading_offsets", [0.0, 0.0]
-            ).value
-            self.tunnels[name] = PassageTunnel(**asdict(tunnel), heading_offsets=tuple(offsets))
-
-    def _passage(self, goal, tunnel, direction, inside):
-        heading = tunnel.heading(direction)
-        if inside:
-            front = yaw_of(self._pose()) + self._state()["front_yaw_in_chassis"]
-            if abs(wrap(heading - front)) > math.pi / 2:
-                heading = wrap(heading + math.pi)
-        control = PassageControl(inside, self._recovery_max_speed)
-
-        def advance():
-            pose, state = self._pose(), self._state()
-            if state.get("target") != "folded" or state.get("ready") is not True:
-                raise PassageFailed("folded posture unavailable in passage")
-            x, y = pose.position.x, pose.position.y
-            along, across = tunnel.local_coordinates(x, y)
-            if not tunnel.south + .06 < across < tunnel.north - .06:
-                raise PassageFailed(f"outside tunnel centerline corridor at ({x:.2f}, {y:.2f})")
-            if tunnel.beyond_exit(along, direction):
-                return True
-            front_yaw = yaw_of(pose) + state["front_yaw_in_chassis"]
-            error = wrap(heading - front_yaw)
-            previous_recoveries = control.recoveries
-            speed, lateral, yaw_rate = control.command(
-                error, tunnel.cross_track_center - across, self._passage_speed * direction,
-                along=along, now=self._now(),
+            ).value)
+            center_override = None
+            cal = RMUC_PASSAGE_CALIBRATION.get(name)
+            if cal is not None and tunnel.south < cal["center_override"] < tunnel.north:
+                center_override = cal["center_override"]
+                offsets = cal["heading_offsets"]
+            self.tunnels[name] = PassageTunnel(
+                **asdict(tunnel), heading_offsets=offsets, center_override=center_override
             )
-            if control.recoveries != previous_recoveries:
-                self.get_logger().info(
-                    f"Passage progress stopped; retreating for traction recovery {control.recoveries}/5"
-                )
-            world_x, world_y = tunnel.map_coordinates(speed, lateral)
-            command = Twist()
-            command.linear.x = math.cos(front_yaw) * world_x + math.sin(front_yaw) * world_y
-            command.linear.y = -math.sin(front_yaw) * world_x + math.cos(front_yaw) * world_y
-            command.angular.z = yaw_rate
-            self._publish_behavior(True, abs(error) < .12)
-            self._passage_pub.publish(command)
-            feedback = NavigateToPose.Feedback()
-            feedback.current_pose.header.frame_id = "map"
-            feedback.current_pose.header.stamp = self.get_clock().now().to_msg()
-            feedback.current_pose.pose = pose
-            target = goal.request.pose.pose.position
-            feedback.distance_remaining = math.hypot(target.x - x, target.y - y)
-            goal.publish_feedback(feedback)
-            return False
-
-        try:
-            self._wait(goal, advance, 90.0, "tunnel crossing timed out")
-        finally:
-            if rclpy.ok():
-                self._passage_pub.publish(Twist())
 
 
 def main():

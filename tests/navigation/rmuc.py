@@ -2,6 +2,7 @@
 
 import argparse
 import filecmp
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,10 +40,15 @@ def check(converter, bundle, assets):
             "world.yaml",
             "rmuc_2026.pgm",
             "rmuc_2026.obj",
+            "rmuc_2026_collision.obj",
             "rmuc_2026.xml",
         ):
             if not filecmp.cmp(dest / name, assets / name, shallow=False):
                 raise AssertionError(name)
+        rebuilt = json.loads((dest / "SOURCE").read_text())
+        installed = json.loads((assets / "SOURCE").read_text())
+        if rebuilt["collision_mesh"] != installed["collision_mesh"]:
+            raise AssertionError("collision mesh provenance")
         manifest = source / "manifest.yaml"
         original = manifest.read_bytes()
         manifest.write_text(yaml.safe_dump(dict(yaml.safe_load(original), units="mm")))

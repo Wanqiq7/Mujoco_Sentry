@@ -1,12 +1,104 @@
 {
-  "source": "/home/wanqiq/Sentry/navi_minco_bit_jazzy/src/nav-simulation/sentry_simulation/resource/models/rmuc_2026/meshes/rmuc_2026.stl",
+  "source": "rmuc_2026.stl",
   "source_sha256": "732759272e28f327196da78c0068600f9e8364185f8d68a3b9c719cc859988d5",
   "vertices": 193600,
   "triangles": 499989,
   "units": "metres",
   "transform": "identity",
-  "conversion": "deduplicate identical STL vertices; discard zero-area triangles; preserve all remaining triangles",
+  "conversion": "deduplicate identical STL vertices; discard zero-area triangles; preserve all remaining triangles in rmuc_2026.obj",
   "collision": "rigid dimension-2 MuJoCo flex, 0.5 mm contact radius; no convex hull approximation",
+  "collision_mesh": {
+    "file": "rmuc_2026_collision.obj",
+    "vertices": 189622,
+    "triangles": 492993,
+    "excluded_ground_marking_triangles": 6996,
+    "excluded_visual_face_ranges_zero_based_half_open": [
+      [
+        3542,
+        4302
+      ],
+      [
+        4540,
+        4556
+      ],
+      [
+        4794,
+        5002
+      ],
+      [
+        5058,
+        5234
+      ],
+      [
+        5438,
+        6002
+      ],
+      [
+        7072,
+        7116
+      ],
+      [
+        7180,
+        7204
+      ],
+      [
+        7340,
+        7396
+      ],
+      [
+        7500,
+        7548
+      ],
+      [
+        8202,
+        10020
+      ],
+      [
+        10094,
+        10158
+      ],
+      [
+        10378,
+        10460
+      ],
+      [
+        10716,
+        10780
+      ],
+      [
+        10964,
+        11042
+      ],
+      [
+        11542,
+        12048
+      ],
+      [
+        12076,
+        12192
+      ],
+      [
+        12228,
+        12440
+      ],
+      [
+        12724,
+        14592
+      ],
+      [
+        16618,
+        16818
+      ],
+      [
+        17428,
+        17518
+      ],
+      [
+        17521,
+        17523
+      ]
+    ]
+  },
   "physics": {
     "integrator": "implicitfast",
     "step_seconds": 0.001,
@@ -15,19 +107,19 @@
   "license": "Upstream sentry_simulation README does not specify an asset license; no additional rights asserted.",
   "map_resources": {
     "map.yaml": {
-      "source": "/home/wanqiq/Sentry/navi_minco_bit_jazzy/src/nav-simulation/sentry_simulation/maps/rmuc_2026.yaml",
+      "source": "rmuc_2026.yaml",
       "sha256": "68154fb4d35135be599029a509595645669036c2d27184d29b60c197a6fbd604"
     },
     "rmuc_2026.pgm": {
-      "source": "/home/wanqiq/Sentry/navi_minco_bit_jazzy/src/nav-simulation/sentry_simulation/maps/rmuc_2026.pgm",
+      "source": "rmuc_2026.pgm",
       "sha256": "fe742f7f5818ba64fb58afdcc890b81fbfd8afcdf128aab42f5f1ed7fe7140f7"
     },
     "map.pcd": {
-      "source": "/home/wanqiq/Sentry/navi_minco_bit_jazzy/src/nav-simulation/sentry_simulation/resource/maps/pcd/rmuc_2026.pcd",
+      "source": "rmuc_2026.pcd",
       "sha256": "1cc9e730ff0498cb79b1a9e44e8cfcde81c4fb9148a4a672cb5699ae08cd0c77"
     },
     "world.yaml": {
-      "source": "/home/wanqiq/Sentry/navi_minco_bit_jazzy/src/nav-simulation/sentry_simulation/config/worlds.yaml",
+      "source": "worlds.yaml",
       "sha256": "999d68b012635010d6f76313ab19a8ebbc1bd60d550abcaffd0e52026ccca553"
     }
   },

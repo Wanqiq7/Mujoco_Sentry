@@ -4,14 +4,19 @@
 
 ## 1. 构建
 
-在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、已构建的导航安装目录及依赖齐全的正式工程。两个窗口共用 SDL2，构建时需要 SDL2 开发库。路径不同时，先按 `./build.bash --help` 设置 `PLDX_SOURCE_DIR`、`MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX`。
+在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、SDL2、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、导航安装和官方 XRobot 1.0.1。固件固定在 `firmware/`；其他路径可通过 `MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX` 设置。
+
+首次检出后，先运行恢复脚本。仿真仓使用 SHA-256，固件仓使用 SHA-1，因此用 `firmware.revision` 固定固件提交。脚本会恢复该提交、LibXR 和锁定的第三方模块。已有固件版本不符时脚本会停止，保留原目录。日常修改固件后直接运行构建命令。
+
+本次验证使用导航 `Wanqiq7/Pldx_ws@b720d03c` 及其通信桥子模块 `GUET-PLDX/ROS2_LIBXR@74bd317`。先按导航仓说明初始化子模块并完成构建。如果导航工作区位于自定义目录，请将 `NAVIGATION_ROOT` 指向其根目录，将 `NAVIGATION_PREFIX` 指向该目录下的 `install/`。
 
 ```sh
+./scripts/restore-firmware.bash
 ./build.bash --clean    # 首次验证或排除旧缓存
 ./build.bash            # 日常增量构建；无修改时应无编译任务
 ```
 
-检查日志中的实际源码路径和末尾 `Ready`。程序安装到 `dist/sentry/`，安装时只补齐缺失的运行配置。共享模块（含 Gimbal 与 PRBS）直接使用正式工程的 `Modules/GUET-PLDX/`，缺少源码或接口不兼容时构建失败。正式基准随构建交付，更新正式配置需要重新构建。
+检查日志中的实际源码路径和末尾 `Ready`。程序安装到 `dist/sentry/`。官方生成的完整整车应用运行在独立的 `sentry-firmware` 进程，与 GUI/ROS 共享同一闭环。修改 `firmware/` 内源码或 YAML 后重新构建并启动即可，更新应用内部字段不需要维护仿真参数提取器。部署时不需要源码或 XRobot。
 
 ## 2. 启动与切换模式
 
@@ -25,13 +30,23 @@
 
 - `config/launch.yaml`：`gui.enabled` 控制窗口，`navigation.enabled` 控制导航，`duration` 是可选的仿真秒数。两个开关独立，同一构建可跑四种组合。启用导航前可设置 `NAVIGATION_PREFIX`，启用后用 `./run.bash --headless --preflight` 检查环境；详见 [ROS 说明](scripts/ros-readme.md)。
 - `config/simulation.yaml`：模型、环境和运行参数。`--launch-config`、`--config` 分别选择两个文件，显式相对路径从当前工作目录解析。**本次命令行参数 > 选定文件 > 程序默认值**。`--gui`、`--headless` 和 `--duration` 均不回写。
-- 默认 `experiment.enabled: false`，忽略实验文件。仅在设为 `true` 时读取所选启动文件旁的 `experiment.yaml`。可将文件中的 `{}` 替换成 `nominal-wheel-radius: 0.071`（米），其余字段继承正式基准，模型半径独立。启动日志应从 `mode=baseline`、`overrides=0` 变为 `mode=experiment`、`overrides=1`。非法覆盖会阻止启动。用日志核对配置路径，使用 CSV 时还可查看同名 `.run.txt`。
+- `config/launch.yaml` 的 `experiment.enabled` 仍可选择 `experiment.yaml` 中的导航场景实验；正式固件参数覆盖已取消，`nominal-wheel-radius` 会被拒绝。
+
+### RMUC 隧道导航实验
+
+`tunnel-time-v1` 使用连续 SMAC 代价、行驶和过洞估时、栅格中心 ESDF、出洞后有限次数的绕行复查和左上隧道向东入口制动。ROGMap 保持 5 cm，`cruise_mps` 只用于估时。反向过洞时间沿用正向估计。入口制动使用 Point-LIO 与 GICP 定位得到的底盘横向位移和速度。
+
+`./build.bash` 从导航工作区的 `install` 和配套源码构建私有库，需要 `patch`。原导航安装保持只读。检查 `./run.bash --headless --scene rmuc-2026 --phase full --preflight` 的日志，应有 `mode=experiment`、`rmuc-navigation=tunnel-time-v1` 和 `lib/rmuc-route/libminco_planner.so`。缺少配套库或基准库版本不匹配时会拒绝启动。正式运行的 `run.json` 和 `navigation.yaml` 分别记录实验配置和执行器参数。
 
 ## 3. 观察、重置和重新启动
 
 窗口中空格暂停或继续，暂停时 `N` 前进一步（1 ms），`,` / `.` 调速，`U` 切换不限速与实时。`--rate 0.5` 慢放，`--rate 2` 加速，`--rate 0` 不限速；倍率不改变物理步长。
 
+`--viewer-fps 60` 设置窗口刷新目标，默认 60 Hz，可设为 1–240 Hz；它独立于控制与物理频率，也独立于离线视频的 `--fps`。ROS 窗口由独立 OpenGL 线程绘制最新场景快照，慢帧不会排队阻塞物理积分。实际帧率仍受场景、雷达和宿主负载影响，退出日志同时记录窗口平均帧率与仿真倍率。
+
 `R` 重建会话，逻辑时间归零，清空输入并恢复初始随机状态，仍使用启动时的模型和配置。运行时改文件不会热更新。**要应用新配置，请退出后重新启动**。ROS 也可用 `/sim/reset` 重置；各轮输出分别保存在运行目录及其 `epoch-001` 等子目录中。
+
+导航阶段加 `--rviz` 后，在 **Sentry Navigation** 面板查看执行器、目标、手柄接管状态及结果。点击 **Pick goal on map** 或工具栏 **Navigation Goal**（G），拖动鼠标设置目标及朝向；也可输入 X/Y（米）和 Heading（度），点击 **Send goal**。**Cancel goal** 取消当前目标和待发送的替换目标。地图选点要求 Fixed Frame 为 `map`；状态断流时控制按钮自动禁用。
 
 ## 4. 搬移安装包
 

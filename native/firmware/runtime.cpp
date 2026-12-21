@@ -24,8 +24,9 @@ struct Runtime::Task {
   bool finished = false;
   std::exception_ptr failure;
 };
-Runtime::Runtime() {
+Runtime::Runtime(uint64_t initial_time_us) {
   if (owner) throw std::logic_error("Only one firmware runtime may own this thread");
+  time_us_ = initial_time_us;
   owner = this;
 }
 Runtime::~Runtime() {
@@ -84,6 +85,28 @@ void Runtime::tick(uint64_t time_us) {
     current_ = nullptr;
     if (task->failure) std::rethrow_exception(task->failure);
   }
+}
+void Runtime::settle(uint64_t time_us) {
+  set_time(time_us);
+  for (std::size_t budget = 0; budget < 100000; ++budget) {
+    bool progressed = false;
+    for (std::size_t i = 0; i < tasks_.size(); ++i) {
+      auto* task = tasks_[i].get();
+      if (task->failure) std::rethrow_exception(task->failure);
+      if (task->finished) continue;
+      if (task->wait_word && *task->wait_word == static_cast<uint32_t>(task->wait_expected) &&
+          task->wake_at > time_us_)
+        continue;
+      if (!task->wait_word && task->wake_at > time_us_) continue;
+      progressed = true;
+      current_ = task;
+      swapcontext(&scheduler_, &task->context);
+      current_ = nullptr;
+      if (task->failure) std::rethrow_exception(task->failure);
+    }
+    if (!progressed) return;
+  }
+  throw std::runtime_error("Firmware failed to quiesce at a simulation boundary");
 }
 void Runtime::set_time(uint64_t time_us) {
   if (time_us < time_us_)

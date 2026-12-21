@@ -9,6 +9,13 @@ import time
 import yaml
 
 
+def navigation_environment(route_dir):
+    if not route_dir:
+        return os.environ
+    paths = [str(route_dir), os.environ.get("LD_LIBRARY_PATH", "")]
+    return {**os.environ, "LD_LIBRARY_PATH": os.pathsep.join(filter(None, paths))}
+
+
 def start_stack(output, phase, world, simulator, navigation_fd, gamepad=False):
     # Like the upstream entry, allow real contacts to settle before IMU bias
     # initialization. Wait on the actual simulation clock, not elapsed wall time.
@@ -53,8 +60,18 @@ def start_stack(output, phase, world, simulator, navigation_fd, gamepad=False):
         **geometry,
         "enabled": True,
         "publish_tf": True,
-        "vision_frame": "",
+        "rotating_start": world in ("simple", "simple-tunnel", "slalom"),
+        "vision_joint_topic": "/sim/gimbal/joint_states",
     }
+    if contract.get("publish_lidar_segments"):
+        # The IMU is off the rotating yaw axis. Initialize its lever arm from the CAD mount.
+        lio["chassis"]["rotating_start"] = True
+        lio.update(use_imu_as_input=True, filter_size_surf=0.10, filter_size_map=0.10)
+        lio["mapping"].update(
+            lidar_time_inte=0.01, gyr_cov_input=1e-6, acc_cov_input=0.001,
+            plane_thr=0.01, match_s=1600.0, ivox_grid_resolution=0.30,
+        )
+        lio["publish"]["full_cloud_hz"] = 20.0
     lio["mapping"]["extrinsic_T"] = [float(v) for v in contract["extrinsic_T"]]
     lio["mapping"]["extrinsic_R"] = [float(v) for v in contract["extrinsic_R"]]
     lio["preprocess"]["blind_center"] = contract["blind_center"]
@@ -68,6 +85,6 @@ def start_stack(output, phase, world, simulator, navigation_fd, gamepad=False):
          *(["--gamepad"] if gamepad else [])],
         cwd=output,
         pass_fds=(navigation_fd,),
-        env=os.environ,
+        env=navigation_environment(templates.get("rmuc_route_dir")),
         start_new_session=True,
     )

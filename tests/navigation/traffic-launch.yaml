@@ -1,0 +1,4 @@
+gui: {enabled: false}
+gamepad: {enabled: false}
+navigation: {enabled: true}
+experiment: {enabled: false}

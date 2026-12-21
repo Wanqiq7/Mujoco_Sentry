@@ -2,8 +2,8 @@
   <custom><numeric name="sentry_replace_ground" data="1"/></custom>
   <asset><mesh name="rmuc_2026_surface" file="rmuc_2026.obj"/></asset>
   <worldbody>
-    <geom name="rmuc_2026_visual" type="mesh" mesh="rmuc_2026_surface" rgba=".55 .58 .6 1"/>
-    <flexcomp name="rmuc_2026_collision" type="mesh" dim="2" rigid="true" file="rmuc_2026.obj" radius=".0005" group="3">
+    <geom name="rmuc_2026_visual" type="mesh" mesh="rmuc_2026_surface" rgba=".55 .58 .6 1" group="2" contype="0" conaffinity="0"/>
+    <flexcomp name="rmuc_2026_collision" type="mesh" dim="2" rigid="true" file="rmuc_2026_collision.obj" radius=".0005" group="3">
       <contact contype="2" conaffinity="1" selfcollide="none" friction=".8 .005 .0001"/>
     </flexcomp>
   </worldbody>

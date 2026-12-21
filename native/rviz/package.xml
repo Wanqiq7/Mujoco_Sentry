@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>sentry_rviz_plugins</name>
+  <version>1.0.0</version>
+  <description>RViz operator controls for the Sentry navigation executor.</description>
+  <maintainer email="noreply@localhost">Sentry maintainers</maintainer>
+  <license>MIT</license>
+  <depend>rviz_common</depend>
+  <depend>rviz_default_plugins</depend>
+  <depend>rclcpp</depend>
+  <depend>pluginlib</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+</package>

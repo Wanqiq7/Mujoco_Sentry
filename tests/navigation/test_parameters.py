@@ -66,3 +66,17 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(result, {DEADZONE: "experiment", "other": "unauthorized"})
         with self.assertRaises(ValueError):
             compare(formal, current, float("nan"))
+
+    def test_executor_environment_paths_do_not_hide_controller_changes(self):
+        formal = flatten({"nav_executor": {"ros__parameters": {
+            "prior_map": {"yaml_filename": "formal.yaml"},
+            "controller": {"performance": {"mpc_csv_path": "formal.csv"}, "gain": 1.0},
+        }}})
+        current = {**formal,
+                   "nav_executor.ros__parameters.prior_map.yaml_filename": "session.yaml",
+                   "nav_executor.ros__parameters.controller.performance.mpc_csv_path": "session.csv",
+                   "nav_executor.ros__parameters.controller.gain": 2.0}
+        rows = {row["field"]: row["category"] for row in compare(formal, current)}
+        self.assertEqual(rows["nav_executor.ros__parameters.prior_map.yaml_filename"], "environment")
+        self.assertEqual(rows["nav_executor.ros__parameters.controller.performance.mpc_csv_path"], "environment")
+        self.assertEqual(rows["nav_executor.ros__parameters.controller.gain"], "unauthorized")

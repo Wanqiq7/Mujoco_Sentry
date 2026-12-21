@@ -7,9 +7,11 @@ namespace sentry {
 
 struct RemoteInput {
   enum class Motion { Relax, Follow, Rotor };
+  enum class SwitchPosition { Up, Middle, Down };
   Motion motion = Motion::Relax;
   float forward = 0, lateral = 0, yaw = 0, pitch = 0;
-  bool autonomy = false, folded = false, vision = false;
+  bool autonomy = false, folded = false;
+  SwitchPosition switch_c = SwitchPosition::Middle;
 };
 
 struct GamepadSample {
@@ -28,7 +30,6 @@ class Gamepad {
   RemoteInput::Motion initial_;
   RemoteInput input_{};
   std::array<bool, GamepadSample::Count> previous_{};
-  bool seen_ = false, centered_ = false;
 };
 
 }  // namespace sentry

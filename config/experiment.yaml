@@ -1,4 +1,16 @@
-# Only read when experiment.enabled is true in the adjacent launch.yaml.
-# Replace {} with a numeric nominal-wheel-radius (metres), e.g.:
-# nominal-wheel-radius: 0.071
-{}
+# 仅在 experiment.enabled 开启且运行 rmuc-2026 / full 时应用此导航配置。
+# tunnel-time-v1 配套连续 SMAC、ESDF 栅格中心修正、出洞绕行复查及左上向东入口制动。
+# 继承原碰撞边界和障碍保持时间；不支持覆盖正式固件参数。
+rmuc-navigation:
+  profile: tunnel-time-v1
+  cost_scaling_factor: 6.0
+  resolution: 0.05            # ROGMap 栅格及膨胀栅格，米
+  cruise_mps: 1.5            # 规划估时，不改变限速
+  # 每行依次为轴 (0=x, 1=y)、洞顶中线、横向下界/上界 (m)、正向/反向增量 (s)。
+  # 顺序为左上、左下、右下、右上。反向暂按对称估计。
+  passages: [
+    0.0, 13.653719, 13.05, 13.80, 1.0, 1.0,
+    1.0, 2.1975, 9.48, 10.24, 0.6, 0.6,
+    0.0, 15.507, 1.15, 1.90, 0.5, 0.5,
+    1.0, 12.691, 18.90, 19.68, 0.4, 0.4
+  ]

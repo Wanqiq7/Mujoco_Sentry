@@ -14,7 +14,8 @@ inline constexpr double kRollerEnvelopeHalfWidth = .019;
 class OmniContact {
  public:
   OmniContact(mjModel* model, const std::array<int, 4>& bodies,
-              const std::array<int, 4>& dofs, double rolling_friction, double lateral_friction);
+              const std::array<int, 4>& dofs, double drive_friction, double lateral_friction,
+              double rolling_resistance);
   void prepare(const mjModel* model, mjData* data) const;
   void measure(const mjModel* model, const mjData* data, int chassis, double* contact);
 
@@ -22,7 +23,7 @@ class OmniContact {
   int wheel_for(const mjContact& contact) const;
   std::array<int, 4> bodies_, dofs_, joints_;
   std::vector<int> geom_wheels_;
-  double rolling_friction_, lateral_friction_;
+  double drive_friction_, lateral_friction_, rolling_length_;
   std::vector<double> jacobian_;
 };
 }  // namespace sentry

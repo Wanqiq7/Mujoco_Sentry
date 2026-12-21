@@ -2,9 +2,9 @@
 
 import json
 import math
+import os
 from pathlib import Path
 import sys
-import time
 import xml.etree.ElementTree as ET
 
 import rclpy
@@ -17,21 +17,73 @@ from geometry_msgs.msg import TransformStamped
 from ros_interfaces.msg import Behavior
 from tf2_ros import TransformBroadcaster
 import yaml
-from sentry_simulation.folding import (
+from sentry_sim_runtime.folding import (
     ACTIVE,
     BIG_YAW,
     DEFAULT_GIMBAL_SPEED,
     FoldSequence,
     SmoothTargets,
-    SustainedJointOverspeed,
-    joint_feedback_fault,
+    posture_steps,
 )
 
 
 class DirectFoldSequence(FoldSequence):
-    """Fold without legacy interlocks or the linkage target-error gate."""
+    """Fold/unfold with physical linkage tolerances matching MuJoCo parallel-linkage compliance."""
 
     def update(self, stamp, positions):
+        if self.target == "normal":
+            if self.started_at is None:
+                self.started_at = stamp
+            if stamp - self.started_at < self.startup_settle:
+                return super().update(stamp, positions)
+            if self.stages is None:
+                self.stages = posture_steps(
+                    self.target, positions, self.reference, self.normal_yaw, self.folded_yaw
+                )
+                self.index, self.stable_since = 0, None
+            # Once the linkage has lifted clear, yaw can return during the rise.
+            if (self.stages[self.index][0] == "raise_for_normal"
+                    and positions["yaw_joint2"] < -.6):
+                self.index += 1
+                self.stable_since = None
+            label, main, small, yaw = self.stages[self.index]
+            desired = dict(zip((*ACTIVE, BIG_YAW), (main, main, main, small, yaw)))
+            errors = {name: abs(positions[name] - target) for name, target in desired.items()}
+            # Gravity on the parallel linkage produces ~0.0103 rad steady-state sag at full raise;
+            # keep active pitch/yaw tight while accepting physical raised-linkage compliance.
+            linkage_error = max(errors[name] for name in ACTIVE[:3])
+            readiness_error = max(errors["yaw_joint5"], errors[BIG_YAW])
+            measured = tuple(positions[name] for name in ("yaw_joint2", "yaw_joint5", BIG_YAW))
+            if not self.ready:
+                if linkage_error >= 0.04 or readiness_error >= 0.025:
+                    self.stable_since = None
+                elif self.stable_since is None:
+                    self.stable_since = stamp
+                    self.low = self.high = measured
+                else:
+                    self.low = tuple(min(a, b) for a, b in zip(self.low, measured))
+                    self.high = tuple(max(a, b) for a, b in zip(self.high, measured))
+                    if max(b - a for a, b in zip(self.low, self.high)) >= 0.002:
+                        self.stable_since = stamp
+                        self.low = self.high = measured
+            settled = self.ready or (
+                self.stable_since is not None and stamp - self.stable_since >= 0.25
+            )
+            self.ready = settled and self.index == len(self.stages) - 1
+            state = dict(
+                target=self.target,
+                stage=label,
+                ready=self.ready,
+                sim_time_s=stamp,
+                measured_rad=positions,
+                max_error_rad=max(errors.values()),
+                readiness_error_rad=readiness_error,
+                fold_error_rad=linkage_error,
+            )
+            if settled and not self.ready:
+                self.index += 1
+                self.stable_since = None
+            return desired, state
         if self.target != "folded":
             return super().update(stamp, positions)
         if self.stages is None:
@@ -40,25 +92,22 @@ class DirectFoldSequence(FoldSequence):
         desired = {name: 0.0 for name in ACTIVE}
         desired[BIG_YAW] = self.folded_yaw
         errors = {name: abs(positions[name] - target) for name, target in desired.items()}
-        # The linkage's absolute target error no longer blocks passage. Keep
-        # real feedback for diagnostics and settling, including both mimics.
-        readiness_error = max(errors["yaw_joint5"], errors[BIG_YAW])
-        measured = tuple(positions[name] for name in desired)
-        if not self.ready:
-            if readiness_error >= 0.01:
+        # Qualify on measured angles, independent of mimic-joint vibration.
+        # Ramp pitch compensation can move joint5 after qualification. Keep
+        # monitoring a wider travel band rather than latching ready forever.
+        main, pitch, yaw = (errors[n] for n in ("yaw_joint2", "yaw_joint5", BIG_YAW))
+        readiness_error = max(main, pitch, yaw)
+        if self.ready:
+            if main > .06 or pitch > .21 or yaw > .10:
+                self.ready = False
                 self.stable_since = None
-            elif self.stable_since is None:
-                self.stable_since = stamp
-                self.low = self.high = measured
-            else:
-                self.low = tuple(min(a, b) for a, b in zip(self.low, measured))
-                self.high = tuple(max(a, b) for a, b in zip(self.high, measured))
-                if max(b - a for a, b in zip(self.low, self.high)) >= 0.001:
-                    self.stable_since = stamp
-                    self.low = self.high = measured
-        self.ready = self.ready or (
-            self.stable_since is not None and stamp - self.stable_since >= 0.25
-        )
+        elif readiness_error > .04:
+            self.stable_since = None
+        elif self.stable_since is None or stamp - self.last_sample > .05:
+            self.stable_since = stamp
+        elif stamp - self.stable_since >= .08:
+            self.ready = True
+        self.last_sample = stamp
         return desired, dict(
             target=self.target,
             stage="folded",
@@ -81,20 +130,9 @@ class Gimbal(Node):
         self.sequence = DirectFoldSequence(
             self.reference, contract["normal_yaw"], contract["folded_yaw"]
         )
-        self.feedback_limits = contract.get("gimbal_limits", {})
         self.trajectory = None
         self.previous = None
-        self.received = None
-        self.fault = None
         self.remote_control = False
-        self.overspeed = SustainedJointOverspeed(
-            {
-                name: float(
-                    self.reference.find(f"joint[@name='{name}']/limit").get("velocity")
-                )
-                for name in ("yaw_joint2", "yaw_joint5")
-            }
-        )
         self.status = self.create_publisher(String, "/sentry/gimbal/status", 10)
         self.ready = self.create_publisher(Bool, "/sentry/gimbal/ready", 10)
         self.targets = self.create_publisher(
@@ -116,7 +154,6 @@ class Gimbal(Node):
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         self.create_subscription(Behavior, "/sentry/behaivor_send", self.behavior, 10)
-        self.create_timer(0.1, self.check_stale)
 
     def behavior(self, message):
         self.sequence.request(
@@ -126,61 +163,20 @@ class Gimbal(Node):
             else "normal"
         )
 
-    def check_stale(self):
-        now = self.get_clock().now().nanoseconds * 1e-9
-        if self.received is None or now - self.received > 1:
-            self.ready.publish(Bool(data=False))
-
     def feedback(self, message):
         values = dict(zip(message.name, message.position))
-        velocities = dict(zip(message.name, message.velocity))
         stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
-        for name in (*ACTIVE, BIG_YAW):
-            if name not in values or name not in velocities:
-                self.fault = f"missing joint feedback: {name}"
-                break
-            limit = self.reference.find(f"joint[@name='{name}']/limit")
-            if limit is None:
-                limit = self.reference.find("joint[@name='yaw_joint2']/limit")
-            physical = self.feedback_limits.get(name)
-            if physical is not None:
-                # The nominal CAD poses do not define the simulation's travel;
-                # continuous big yaw also has no +/-pi mechanical boundary.
-                limit = physical if physical["limited"] else dict(lower=-math.inf, upper=math.inf)
-            self.fault = self.fault or joint_feedback_fault(
-                name, values[name], velocities[name], limit
-            )
+        if not all(name in values and math.isfinite(values[name]) for name in (*ACTIVE, BIG_YAW)):
+            return
         if self.previous is not None and stamp < self.previous:
-            self.fault = "simulation clock reset; restart the posture process"
-        if not self.fault:
-            observed = {n: (values[n], velocities[n]) for n in values}
-            if self.remote_control and self.sequence.target == "normal":
-                # Normal aiming uses firmware's manual speed and limits. The
-                # posture sequencer's transition speed only constrains folding.
-                observed["yaw_joint5"] = (values["yaw_joint5"], 0.0)
-            self.fault = self.overspeed.update(stamp, observed)
-        self.received = self.get_clock().now().nanoseconds * 1e-9
-        if self.fault:
-            self.ready.publish(Bool(data=False))
-            self.status.publish(
-                String(
-                    data=json.dumps(
-                        dict(
-                            ready=False,
-                            fault=self.fault,
-                            target=self.sequence.target,
-                            sim_time_s=stamp,
-                            measured_rad=values,
-                        )
-                    )
-                )
-            )
+            # A full simulator reset recreates this node. Ignore an older
+            # delivery within the running session without latching a fault.
             return
         desired, state = self.sequence.update(stamp, values)
+        state["sim_epoch"] = os.environ.get("SENTRY_SIM_EPOCH")
         state["front_yaw_in_chassis"] = values[BIG_YAW] - self.sequence.normal_yaw
+        state["folded_front_yaw_in_chassis"] = self.sequence.folded_yaw - self.sequence.normal_yaw
         state["front_frame"] = "gimbal_front"
-        if self.fault:
-            state.update(ready=False, fault=self.fault)
         if self.trajectory is None:
             self.trajectory = SmoothTargets(
                 {n: values[n] for n in (BIG_YAW, "yaw_joint2", "yaw_joint5")},
@@ -207,8 +203,7 @@ class Gimbal(Node):
             float(command["yaw_joint2"]),
             float(command["yaw_joint5"]),
         ]
-        if not self.fault:
-            self.targets.publish(targets)
+        self.targets.publish(targets)
         self.status.publish(String(data=json.dumps(state)))
         self.ready.publish(Bool(data=bool(state["ready"])))
         front = TransformStamped()

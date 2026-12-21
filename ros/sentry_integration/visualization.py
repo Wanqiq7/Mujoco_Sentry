@@ -3,9 +3,63 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import subprocess
+import sys
 
 import yaml
+
+RETIRED_NAVIGATION_TOPICS = {
+    "/plan", "/marker", "/global_costmap/voxel_marked_cloud",
+    "/global_costmap/voxel_grid", "/global_costmap/published_footprint",
+    "/local_costmap/costmap", "/local_costmap/voxel_marked_cloud",
+    "/local_costmap/voxel_grid", "/local_costmap/published_footprint",
+}
+
+
+def _migrate_navigation_displays(displays):
+    retained = []
+    for display in displays:
+        if (display.get("Class", "").startswith("nav2_rviz_plugins/") or
+                display.get("Topic", {}).get("Value") in RETIRED_NAVIGATION_TOPICS):
+            continue
+        if "Displays" in display:
+            _migrate_navigation_displays(display["Displays"])
+        if "Name" in display:
+            display["Name"] = {
+                "Global Planner": "MINCO Planner", "Controller": "MPC Controller",
+                "RecoverBehavior": "Planning Recovery", "Global Costmap": "Executor inflation map",
+            }.get(display["Name"], display["Name"])
+        retained.append(display)
+    displays[:] = retained
+
+
+def _migrate_navigation_controls(config):
+    """Replace legacy operator controls while retaining the installed scene view."""
+    panels = config["Panels"]
+    panels[:] = [p for p in panels if not p.get("Class", "").startswith("nav2_rviz_plugins/")
+                 and p.get("Class") != "sentry_rviz/NavigationPanel"]
+    panels.append({"Class": "sentry_rviz/NavigationPanel", "Name": "Sentry Navigation"})
+    _migrate_navigation_displays(config["Visualization Manager"]["Displays"])
+    tools = config["Visualization Manager"].setdefault("Tools", [])
+    replaced = False
+    result = []
+    for tool in tools:
+        tool_class = tool.get("Class", "")
+        if (tool_class.startswith("nav2_rviz_plugins/") or
+                tool_class in ("rviz_default_plugins/SetGoal", "sentry_rviz/NavigationGoal")):
+            if not replaced:
+                result.append({"Class": "sentry_rviz/NavigationGoal"})
+                replaced = True
+        else:
+            result.append(tool)
+    if not replaced:
+        result.append({"Class": "sentry_rviz/NavigationGoal"})
+    tools[:] = result
+    geometry = config.get("Window Geometry", {})
+    geometry.pop("Navigation 2", None)
+    # The serialized Qt dock state refers to the removed panel by name.
+    geometry.pop("QMainWindow State", None)
 
 
 @dataclass(frozen=True)
@@ -47,6 +101,7 @@ def navigation_view(share, world):
                 break
         else:
             raise ValueError("missing /cloud_registered_full PointCloud2 display")
+        _migrate_navigation_controls(config)
         if world != "slalom":
             return RVizView(config)
 
@@ -102,7 +157,6 @@ def sensor_view():
     config = {
         "Panels": [
             {"Class": "rviz_common/Displays", "Name": "Displays"},
-            {"Class": "nav2_rviz_plugins/Navigation 2", "Name": "Navigation 2"},
         ],
         "Visualization Manager": {
             "Class": "",
@@ -165,7 +219,6 @@ def sensor_view():
             "Tools": [
                 {"Class": "rviz_default_plugins/MoveCamera"},
                 {"Class": "rviz_default_plugins/Select"},
-                {"Class": "nav2_rviz_plugins/GoalTool"},
             ],
             "Views": {
                 "Current": {
@@ -189,8 +242,14 @@ def start_rviz(output, view):
 
     path = view.write(output)
     executable = Path(get_package_prefix("rviz2")) / "lib/rviz2/rviz2"
+    prefix = Path(sys.argv[0]).resolve().parents[1]
+    environment = dict(os.environ)
+    environment["AMENT_PREFIX_PATH"] = os.pathsep.join(
+        [str(prefix), *filter(None, environment.get("AMENT_PREFIX_PATH", "").split(os.pathsep))]
+    )
     return subprocess.Popen(
         [str(executable), "-d", str(path), "--ros-args", "-p", "use_sim_time:=true"],
         cwd=output,
         start_new_session=True,
+        env=environment,
     )

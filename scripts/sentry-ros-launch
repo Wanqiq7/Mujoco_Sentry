@@ -5,8 +5,10 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-modules = root / "share/sentry/ros"
-sys.path.insert(0, str(modules))
+modules = str(root / "share/sentry/ros")
+sys.path.insert(0, modules)
+pythonpath = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and p != modules]
+os.environ["PYTHONPATH"] = os.pathsep.join([modules, *pythonpath])
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 sys.dont_write_bytecode = True
 from sentry_integration.run import main

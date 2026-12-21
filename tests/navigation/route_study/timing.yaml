@@ -1,0 +1,11 @@
+# RMUC 2026, one reference goal. Each row is axis (x=0, y=1), roof midpoint,
+# transverse limits in m, incremental time in seconds (+direction, -direction).
+# Times approximate the entry-to-clear duration minus distance / cruise_mps.
+# Reverse directions are symmetric estimates, not calibrated for deployment.
+cruise_mps: 1.5
+passages: [
+  0.0, 13.653719, 13.05, 13.80, 1.0, 1.0,
+  1.0, 2.1975, 9.48, 10.24, 0.6, 0.6,
+  0.0, 15.507, 1.15, 1.90, 0.5, 0.5,
+  1.0, 12.691, 18.90, 19.68, 0.4, 0.4
+]

@@ -4,5 +4,9 @@
     <geom name="simple_north_wall" type="box" pos="3 2.5 .5" size="6 .05 .5" rgba=".5 .6 .7 1" />
     <geom name="simple_west_wall" type="box" pos="-3 0 .5" size=".05 2.5 .5" rgba=".5 .6 .7 1" />
     <geom name="simple_east_wall" type="box" pos="9 0 .5" size=".05 2.5 .5" rgba=".5 .6 .7 1" />
+    <!-- Elevated wall features break the 180-degree ambiguity of the rectangular course.
+         Keep the driving surface and the tunnel clearance unchanged. -->
+    <geom name="simple_north_sign" type="box" pos="0 2.25 1.2" size="1 .2 .45" rgba=".7 .45 .3 1" />
+    <geom name="simple_west_sign" type="box" pos="-2.75 -1 1.3" size=".2 .5 .55" rgba=".7 .45 .3 1" />
   </worldbody>
 </mujoco>

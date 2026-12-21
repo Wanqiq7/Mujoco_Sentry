@@ -48,7 +48,7 @@ def kind(value):
     return type(value).__name__
 
 
-DEADZONE = "controller_server.ros__parameters.FollowPath.deadzone_speed_threshold"
+DEADZONE = "nav_executor.ros__parameters.controller.deadzone_speed_threshold"
 
 
 def compare(formal, current, declared_deadzone=None):
@@ -70,10 +70,10 @@ def compare(formal, current, declared_deadzone=None):
         elif key.endswith(
             (
                 ".ros__parameters.use_sim_time",
-                ".ros__parameters.yaml_filename",
+                ".ros__parameters.prior_map.yaml_filename",
                 ".ros__parameters.target_pcd_file",
                 ".rog_map.projection.prior_map.yaml_path",
-                ".FollowPath.performance.mpc_csv_path",
+                ".controller.performance.mpc_csv_path",
                 ".ros__parameters.results.path",
             )
         ):
@@ -159,8 +159,7 @@ def audit(prefix, run, declared_deadzone=None):
         "point_lio", "launch/single_livox_pointlio_intra_process.launch.py"
     )
     single = literals(single_path, "DeclareLaunchArgument")
-    nav = defaults("navi2", "navigation2.launch.py")
-    nested = defaults("navi2", "navigation_launch.py")
+    nav = defaults("navi2", "navigation_launch.py")
     bridge = defaults("ros2_libxr", "ros2_libxr_launch.py")
     launch = installed("point_lio", "launch/livox_pointlio_intra_process.launch.py")
     installed("icp_relocalization", "launch/gicp_relocalization.launch.py")
@@ -200,15 +199,14 @@ def audit(prefix, run, declared_deadzone=None):
                 ),
             )
             rows.append(row)
-    candidates = list(
-        (prefix / "sentry_simulation").glob(
-            "lib/python*/site-packages/sentry_simulation/cmd_vel_adapter.py"
-        )
+    adapter_path = (
+        Path(__file__).resolve().parents[2]
+        / "ros/sentry_sim_runtime/cmd_vel_adapter.py"
     )
-    if len(candidates) != 1:
-        raise ValueError("expected a unique installed legacy adapter")
-    adapter = source(checked_path(prefix, candidates[0]))
-    legacy = literals(adapter, "declare_parameter")
+    if not adapter_path.is_file():
+        raise ValueError(f"expected migrated adapter at {adapter_path}")
+    adapter = source(adapter_path)
+    adapter_defaults = literals(adapter, "declare_parameter")
     formal = {
         k: yaml.safe_load(bridge[k])
         for k in (
@@ -223,8 +221,7 @@ def audit(prefix, run, declared_deadzone=None):
         )
     }
     current = {
-        "cmd_topic": legacy["input_topic"],
-        "command_timeout": legacy["command_timeout"],
+        "cmd_topic": adapter_defaults["input_topic"],
     }
     for row in compare(formal, current):
         row.update(
@@ -241,7 +238,7 @@ def audit(prefix, run, declared_deadzone=None):
         remap_defaults={
             "controller_odom_topic": dict(
                 formal=nav["controller_odom_topic"],
-                current=nested["controller_odom_topic"],
+                current="/chassis/odom",
             )
         },
         unverified=[

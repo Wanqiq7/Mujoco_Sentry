@@ -30,7 +30,7 @@ policy unless `--referee-power-w` and `--referee-buffer-j` are both provided.
 Dependency notes: `share/sentry/provenance/SOURCES.md`.
 Third-party notices: `share/sentry/licenses/`.
 Use `bin/sentry-sim --help` for options. W/A/S/D move; P pauses; R resets; O/X
-select fixed/variable rotor; H/G open panels; V changes camera; Esc exits.
+request firmware rotor mode; H/G open panels; V changes camera; Esc exits.
 
 MID360 is enabled by default (10 Hz, 24,000 rays/scan, Warp/CUDA GPU backend). The cyan
 points show the latest scan. Export it in world coordinates (metres) with

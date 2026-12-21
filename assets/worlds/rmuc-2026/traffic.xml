@@ -1,0 +1,20 @@
+<mujoco>
+  <!-- Virtual obstacle on the 1.5 degree cross-lane slope. No firmware or ROS interface.
+       The single slide follows the grade. Only the primary robot (bit 1) collides with it. -->
+  <worldbody>
+    <body name="red_cart" pos="7.15 4.55 .026" euler=".02618 0 0">
+      <inertial mass="16" pos="0 0 .23" diaginertia=".55 .55 .6"/>
+      <joint name="red_travel" type="slide" axis="0 1 0"/>
+      <geom name="red_chassis" type="box" size=".25 .25 .16" pos="0 0 .23" rgba=".86 .08 .08 1" group="2" contype="4" conaffinity="1"/>
+      <geom name="red_turret" type="cylinder" size=".18 .071" pos="0 0 .461" rgba=".125 .145 .18 1" group="2" contype="4" conaffinity="1"/>
+      <geom name="red_cap" type="cylinder" size=".184 .018" pos="0 0 .55" rgba="1 .12 .09 1" group="2" contype="4" conaffinity="1"/>
+      <geom name="red_fl" type="cylinder" size=".074 .032" pos="-.218 .156 .075" zaxis="1 0 0" rgba=".09 .09 .11 1" group="2" contype="4" conaffinity="1"/>
+      <geom name="red_fr" type="cylinder" size=".074 .032" pos=".218 .156 .075" zaxis="1 0 0" rgba=".09 .09 .11 1" group="2" contype="4" conaffinity="1"/>
+      <geom name="red_rl" type="cylinder" size=".074 .032" pos="-.218 -.156 .075" zaxis="1 0 0" rgba=".09 .09 .11 1" group="2" contype="4" conaffinity="1"/>
+      <geom name="red_rr" type="cylinder" size=".074 .032" pos=".218 -.156 .075" zaxis="1 0 0" rgba=".09 .09 .11 1" group="2" contype="4" conaffinity="1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="red_drive" joint="red_travel" kp="4000" kv="440" forcerange="-95 95"/>
+  </actuator>
+</mujoco>

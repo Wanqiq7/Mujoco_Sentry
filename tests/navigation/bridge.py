@@ -29,7 +29,6 @@ def main():
     args = parser.parse_args()
     require_local_domain()
     if {
-        "sentry_simulation",
         "point_lio",
         "navi2",
         "minco_planner",

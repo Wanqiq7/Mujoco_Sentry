@@ -1,0 +1,17 @@
+# Virtual hardware wiring. Independent of the application's nominal parameters.
+# Mechanical sign maps physical joint angle to raw device encoder angle.
+motors:
+  - {bus: 1, model: m3508, feedback: 513, joint: 360_joint2, actuator: wheel_torque_2, gear: 15.764705882352942}
+  - {bus: 1, model: m3508, feedback: 514, joint: 360_joint3, actuator: wheel_torque_3, gear: 15.764705882352942}
+  - {bus: 1, model: m3508, feedback: 515, joint: 360_joint4, actuator: wheel_torque_4, gear: 15.764705882352942}
+  - {bus: 1, model: m3508, feedback: 516, joint: 360_joint1, actuator: wheel_torque_1, gear: 15.764705882352942}
+  - {bus: 2, model: dm4310, command: 17, joint: 360_ref_ref1_frame, actuator: motor_big_yaw, offset: -0.7853981633974483}
+  # CAD normal pitch q=1.6 rad must read pit_zero=0.8 rad: raw=-q+2.4.
+  - {bus: 3, model: dm4310, command: 49, joint: yaw_joint5, actuator: motor_pitch, sign: -1, offset: 2.4}
+  - {bus: 3, model: dm4310, command: 51, joint: yaw_joint4, actuator: motor_fold, sign: -1}
+  # At the CAD mechanical centre (q=0), the installed GM6020 reads 4.78755426 rad.
+  # Keep this hardware calibration explicit; do not rewrite firmware syaw_zero.
+  - {bus: 3, model: gm6020, feedback: 518, joint: yaw_joint1, actuator: motor_small_yaw, offset: 4.78755426}
+  - {bus: 2, model: m3508, feedback: 513, joint: rotor_left, actuator: rotor_left_torque, sign: -1}
+  - {bus: 2, model: m3508, feedback: 514, joint: rotor_right, actuator: rotor_right_torque}
+  - {bus: 2, model: m2006, feedback: 515, joint: feeder, actuator: feeder_torque}

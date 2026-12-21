@@ -1,0 +1,8 @@
+<library path="sentry_rviz_plugins">
+  <class name="sentry_rviz/NavigationPanel" type="sentry_rviz::NavigationPanel" base_class_type="rviz_common::Panel">
+    <description>Custom navigation executor state, map goals and cancellation.</description>
+  </class>
+  <class name="sentry_rviz/NavigationGoal" type="sentry_rviz::NavigationGoalTool" base_class_type="rviz_common::Tool">
+    <description>Choose a map-frame goal for Sentry navigation.</description>
+  </class>
+</library>

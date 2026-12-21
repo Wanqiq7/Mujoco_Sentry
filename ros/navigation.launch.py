@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 from pathlib import Path
 import sys
 import yaml
@@ -19,6 +20,11 @@ from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import ComposableNodeContainer, Node, SetUseSimTime, SetRemap
 from launch_ros.descriptions import ComposableNode
+from sentry_integration.navigation_config import executor_parameters
+from sentry_integration.scene_map import write_scene_map
+from sentry_sim_runtime.interfaces import (
+    PUBLIC_NAVIGATION_ACTION, EXECUTOR_NAVIGATION_ACTION, HANDOVER_NAVIGATION_ACTION,
+)
 
 
 def transform(parent, child, xyz=(0.0, 0.0, 0.0), yaw=0.0):
@@ -60,29 +66,48 @@ def build(output, phase, world, templates, gamepad=False):
         parameters=[str(output / "point-lio.yaml")],
         extra_arguments=[{"use_intra_process_comms": True}],
     )
-    actions = [SetUseSimTime(True)]
+    actions = [
+        SetUseSimTime(True),
+        transform("body", "mid360_imu"),
+        transform("body", "mid360"),
+    ]
     if world == "rmuc-2026":
         resource = assets / "worlds/rmuc-2026"
         map_file = output / "map.yaml"
         metadata = yaml.safe_load(templates["map.yaml"])
         metadata["image"] = str(resource / metadata["image"])
         map_file.write_text(yaml.safe_dump(metadata))
+        target = resource / "map.pcd"
+    elif phase in ("navigation", "full"):
+        map_file = output / "map.yaml"
+        if world == "slalom":
+            metadata = yaml.safe_load(templates["slalom.yaml"])
+            if metadata["image"] != "slalom.pgm" or metadata["origin"] != [0, 0, 0] or metadata["resolution"] != 0.05:
+                raise ValueError("Installed slalom map does not match the MuJoCo scene")
+            (output / "map.pgm").write_bytes(base64.b64decode(templates["slalom.pgm"], validate=True))
+            metadata["image"] = str(output / "map.pgm")
+            map_file.write_text(yaml.safe_dump(metadata))
+        else:
+            create_simple_map(output)
+        target = output / "scene.pcd"
+        write_scene_map(templates["scene.xml"], target, templates["terrain"])
+    if world == "rmuc-2026" or phase in ("navigation", "full"):
         params = yaml.safe_load(templates["gicp_sim.yaml"])
         gicp = params["gicp_relocalization_node"]["ros__parameters"]
-        pose = [
-            *map(float, contract["origin_xyz"]),
-            0.0,
-            0.0,
-            float(contract["origin_yaw"]),
-        ]
+        # Only field priors configured before the run may constrain GICP.
+        # The simulated spawn pose is unavailable to the robot.
         gicp.update(
-            target_pcd_file=str(resource / "map.pcd"),
-            initial_pose=pose,
-            default_pose_on_timeout=list(pose),
+            target_pcd_file=str(target),
             require_convergence_before_tf=True,
             enable_continuous_relocalization=True,
             timeout_seconds=30.0,
         )
+        if world != "rmuc-2026":
+            # Let the first scans cover several directions before accepting a
+            # global match in compact courses with repeated wall geometry.
+            gicp["recovery"].update(source_min_frames=4, source_max_frames=6, init_confirm_windows=3)
+        if world == "rmuc-2026" and os.environ.get("SENTRY_RMUC_START_SIDE") == "left":
+            gicp["recovery"]["cold_start_region_bounds"] = [0.0, 14.6, -1.0, 16.0]
         gicp["results"] = {"enable": True, "path": str(output / "gicp-results.csv")}
         parameters = output / "gicp.yaml"
         parameters.write_text(yaml.safe_dump(params))
@@ -103,26 +128,11 @@ def build(output, phase, world, templates, gamepad=False):
                 )
             ),
         ]
-    else:
-        map_file = output / "map.yaml"
-        if "slalom.yaml" in templates:
-            metadata = yaml.safe_load(templates["slalom.yaml"])
-            if metadata["image"] != "slalom.pgm" or metadata["origin"] != [0, 0, 0] or metadata["resolution"] != 0.05:
-                raise ValueError("Installed slalom map does not match the MuJoCo scene")
-            (output / "map.pgm").write_bytes(base64.b64decode(templates["slalom.pgm"], validate=True))
-            metadata["image"] = str(output / "map.pgm")
-            map_file.write_text(yaml.safe_dump(metadata))
-        else:
-            create_simple_map(output)
-        actions.append(
-            transform(
-                "map", "camera_init", contract["origin_xyz"], contract["origin_yaw"]
-            )
-        )
     parameters = output / "point-lio.yaml"
     if phase in ("navigation", "full"):
         share = Path(get_package_share_directory("navi2"))
         params = yaml.safe_load(templates["sentry1.yaml"])
+        nav_params = executor_parameters(params, "sentry1.yaml")
 
         def configure(value):
             if isinstance(value, dict):
@@ -134,7 +144,7 @@ def build(output, phase, world, templates, gamepad=False):
                     configure(child)
 
         configure(params)
-        from sentry_simulation.real_robot import configure_navigation
+        from sentry_sim_runtime.real_robot import configure_navigation
 
         configure_navigation(
             params,
@@ -145,12 +155,37 @@ def build(output, phase, world, templates, gamepad=False):
                 "robot_height": 0.35,
             },
         )
-        controller = params["controller_server"]["ros__parameters"]["FollowPath"]
+        controller = nav_params["controller"]
+        planner = nav_params["planner"]
+        if world == "rmuc-2026" and os.environ.get("SENTRY_RMUC_AVOIDANCE") == "full":
+            planner["minco_optimizer"].update(max_velocity=1.25, max_acceleration=1.8)
+            planner["rog_map"]["projection"]["foreground"].update(
+                prior_dilate_cells=6, min_height_above_ground=0.15
+            )
+            nav_params["prior_map"].pop("footprint")
+            nav_params["prior_map"].update(robot_radius=0.321, footprint_padding=0.0)
+            planner["dynamic_avoidance"] = dict(
+                mode="full", trace=True, calibration_profile="mujoco_flat_v1",
+                response_sec=0.20, deceleration=2.7, speed_limit=1.5, visible_range=3.0,
+                horizon_sec=1.5, target_radius=0.36,
+            )
+        nav_params["prior_map"]["yaml_filename"] = str(map_file)
+        if world == "slalom":
+            nav_params["waypoint_pass_radius"] = 0.50
+            nav_params["goal_checker"]["yaw_goal_tolerance"] = 3.141592653589793
+            controller.update(
+                deadzone_speed_threshold=0.04,
+                omega_min=0.0,
+                omega_max=0.0,
+                use_small_gyro_mode=False,
+            )
+            planner["minco_optimizer"]["enable_yaw_opt"] = False
         # The hardware profile's 0.1 m/s output deadband traps the small
         # startup commands of long RMUC trajectories at rest. The simulator
         # has no motor deadband; retain the controller's default 0.02 m/s
         # noise threshold so the reference can advance from its first point.
-        controller["deadzone_speed_threshold"] = 0.02
+        if world != "slalom":
+            controller["deadzone_speed_threshold"] = 0.02
         controller["performance"].update(
             detailed_csv_enable=True,
             mpc_csv_path=str(output / "mpc.csv"),
@@ -158,28 +193,24 @@ def build(output, phase, world, templates, gamepad=False):
             scenario=world,
             variant="mujoco",
         )
-        params["map_server"]["ros__parameters"]["yaml_filename"] = str(map_file)
-        params["planner_server"]["ros__parameters"]["MincoPlanner"]["rog_map"][
-            "projection"
-        ]["prior_map"]["yaml_path"] = str(map_file)
+        planner["rog_map"]["projection"]["prior_map"]["yaml_path"] = str(map_file)
         parameters = output / "navigation.yaml"
         parameters.write_text(yaml.safe_dump(params))
         navigation = IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(share / "launch/navigation_launch.py")),
             launch_arguments={
                 "use_sim_time": "true",
-                "autostart": "false" if phase == "full" else "true",
-                "use_composition": "False",
+                "map": str(map_file),
+                "autostart": "true",
                 "params_file": str(parameters),
-                "planner_container_name": "livox_pointlio_container",
             }.items(),
         )
         if phase == "full":
             navigation = GroupAction(
                 [
                     SetRemap(
-                        src="/navigate_to_pose",
-                        dst="/sentry/simulation/nav2_navigate_to_pose",
+                        src=PUBLIC_NAVIGATION_ACTION,
+                        dst=EXECUTOR_NAVIGATION_ACTION,
                     ),
                     navigation,
                 ]
@@ -247,40 +278,37 @@ def build(output, phase, world, templates, gamepad=False):
             actions += [
                 Node(
                     executable=sys.executable,
-                    arguments=[str(Path(__file__).with_name("mujoco_readiness.py"))],
-                    parameters=[{"use_sim_time": True}],
-                    output="screen",
-                ),
-                Node(
-                    executable=sys.executable,
-                    arguments=[str(Path(__file__).with_name("mujoco_tunnel_navigation.py"))],
+                    arguments=[
+                        str(Path(__file__).with_name("mujoco_tunnel_navigation.py")),
+                        *(["--tunnel-time"] if "rmuc_route_dir" in templates else []),
+                    ],
                     parameters=[tunnel_parameters],
-                    remappings=[("/navigate_to_pose", "/sim/gamepad/navigation_backend")] if gamepad else [],
+                    remappings=[(PUBLIC_NAVIGATION_ACTION, HANDOVER_NAVIGATION_ACTION)] if gamepad else [],
                     output="screen",
                 ),
             ]
         if gamepad:
             if phase != "full":
                 navigation = GroupAction([
-                    SetRemap(src="/navigate_to_pose", dst="/sim/gamepad/navigation_backend"),
+                    SetRemap(src=PUBLIC_NAVIGATION_ACTION, dst=HANDOVER_NAVIGATION_ACTION),
                     navigation,
                 ])
-            gate_parameters = {"use_sim_time": True, "require_posture": phase == "full"}
-            if phase == "full":
-                gate_parameters["clearance_rectangles"] = [
-                    float(tunnel[key])
-                    for tunnel in tunnels.values()
-                    for key in (("west", "east", "south_clear", "north_clear")
-                                if tunnel.get("axis") == "y"
-                                else ("west_clear", "east_clear", "south", "north"))
-                ]
             actions.append(Node(
                 executable=sys.executable,
                 arguments=[str(Path(__file__).with_name("gamepad_navigation.py"))],
-                parameters=[gate_parameters],
+                parameters=[{"use_sim_time": True}],
                 output="screen",
             ))
         actions += [
+            Node(
+                executable=sys.executable,
+                arguments=[str(Path(__file__).with_name("navigation_control.py"))],
+                parameters=[{"use_sim_time": True, "executor_action": (
+                    EXECUTOR_NAVIGATION_ACTION if phase == "full" else
+                    HANDOVER_NAVIGATION_ACTION if gamepad else PUBLIC_NAVIGATION_ACTION
+                )}],
+                output="screen",
+            ),
             Node(
                 executable=sys.executable,
                 arguments=[str(Path(__file__).with_name("mujoco_cmd_adapter.py"))],
@@ -290,38 +318,25 @@ def build(output, phase, world, templates, gamepad=False):
                         "input_frame": "camera_init",
                         "predict_body_yaw": True,
                         "output_topic": "/sim/gamepad/backend_velocity" if gamepad else "/sim/cmd_vel",
-                        "gimbal_status_topic": (
-                            "/sentry/gimbal/status" if phase == "full" else ""
-                        ),
+                        "tunnel_passage": phase == "full",
                     }
                 ],
                 output="screen",
             ),
-            Node(
-                package="nav2_map_server",
-                executable="map_server",
-                name="map_server",
-                parameters=[str(parameters)],
-            ),
-            Node(
-                package="nav2_lifecycle_manager",
-                executable="lifecycle_manager",
-                name="lifecycle_manager_map",
-                parameters=[
-                    {
-                        "use_sim_time": True,
-                        "autostart": True,
-                        "node_names": ["map_server"],
-                    }
-                ],
-            ),
             navigation,
         ]
+    container_executable = (
+        Path(__file__).resolve().parents[3] / "libexec/simulation_container"
+    )
+    if not container_executable.is_file():
+        container_executable = (
+            Path(__file__).resolve().parents[1] / "dist/sentry/libexec/simulation_container"
+        )
     container = ComposableNodeContainer(
         name="livox_pointlio_container",
         namespace="",
-        package="sentry_simulation",
-        executable="simulation_container",
+        package=None,
+        executable=str(container_executable),
         output="screen",
         arguments=["--ros-args", "--params-file", str(parameters)],
         composable_node_descriptions=[lio],

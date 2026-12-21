@@ -7,4 +7,4 @@ navigation:
 # Optional duration in seconds for bounded runs. Omit to use the program default.
 # duration: 4.5
 experiment:
-  enabled: false  # true: apply the adjacent experiment.yaml to this run only
+  enabled: true  # false 恢复导航基准，忽略 experiment.yaml

@@ -7,7 +7,6 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +14,13 @@
 extern char** environ;
 
 namespace sentry {
+namespace {
+constexpr uint32_t kProtocolMagic = 0x4D494435;  // "MID5"
+constexpr unsigned kMaxRays = 24000;
+constexpr size_t kRequestHeaderBytes = sizeof(uint64_t) + sizeof(uint64_t) + sizeof(uint32_t);
+constexpr size_t kReplyHeaderBytes = sizeof(uint64_t) + sizeof(uint32_t);
+}  // namespace
+
 WarpLidar::WarpLidar(const mjModel* model, const std::filesystem::path& xml,
                      const std::filesystem::path& pattern, const std::filesystem::path& python,
                      const std::filesystem::path& worker) {
@@ -25,6 +31,11 @@ WarpLidar::WarpLidar(const mjModel* model, const std::filesystem::path& xml,
   int sockets[2];
   if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets))
     throw std::runtime_error("Cannot create MID360 worker socket");
+  const int buffer_bytes = 1 << 20;
+  for (int fd : sockets) {
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer_bytes, sizeof(buffer_bytes));
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer_bytes, sizeof(buffer_bytes));
+  }
   socket_ = sockets[0];
   // Move the child descriptor above standard descriptors before dup2 to fd 3.
   // The parent socket can itself be fd 3, so close it before duplicating.
@@ -46,22 +57,42 @@ WarpLidar::WarpLidar(const mjModel* model, const std::filesystem::path& xml,
                              std::string(std::strerror(error)));
   }
   try {
-    uint32_t ready[2];
-    receive(ready, sizeof(ready));
-    if (ready[0] != 0x4D494434 || ready[1] != static_cast<uint32_t>(model->ngeom))
+    uint32_t ready[3];
+    receive_all(ready, sizeof(ready));
+    if (ready[0] != kProtocolMagic || ready[1] != static_cast<uint32_t>(model->ngeom) ||
+        ready[2] > static_cast<uint32_t>(model->ngeom))
       throw std::runtime_error("MID360 worker model/protocol mismatch");
+    active_geoms_.resize(ready[2]);
+    if (!active_geoms_.empty())
+      receive_all(active_geoms_.data(), active_geoms_.size() * sizeof(int32_t));
+    for (int32_t gid : active_geoms_)
+      if (gid < 0 || gid >= model->ngeom)
+        throw std::runtime_error("MID360 worker returned invalid active geom id");
+    send_buffer_.resize(kRequestHeaderBytes + (active_geoms_.size() + 1) * 12 * sizeof(float));
   } catch (...) {
     close();
     throw;
   }
 }
+
 WarpLidar::~WarpLidar() { close(); }
+
 void WarpLidar::close() {
   if (socket_ >= 0) {
     ::close(socket_);
     socket_ = -1;
   }
+  in_flight_ = 0;
   if (pid_ > 0) {
+    // Closing the socket signals EOF so the worker can release CUDA cleanly first.
+    for (int attempt = 0; attempt < 20; ++attempt) {
+      const auto result = waitpid(pid_, nullptr, WNOHANG);
+      if (result == pid_ || (result < 0 && errno == ECHILD)) {
+        pid_ = -1;
+        return;
+      }
+      usleep(5000);
+    }
     // A worker belongs to exactly one session; never leave a CUDA context behind.
     kill(pid_, SIGTERM);
     for (int attempt = 0; attempt < 100; ++attempt) {
@@ -78,7 +109,8 @@ void WarpLidar::close() {
     pid_ = -1;
   }
 }
-void WarpLidar::send(const void* buffer, size_t bytes) {
+
+void WarpLidar::send_all(const void* buffer, size_t bytes) {
   const auto* p = static_cast<const char*>(buffer);
   while (bytes) {
     const auto n = ::send(socket_, p, bytes, MSG_NOSIGNAL);
@@ -88,7 +120,8 @@ void WarpLidar::send(const void* buffer, size_t bytes) {
     bytes -= n;
   }
 }
-void WarpLidar::receive(void* buffer, size_t bytes) {
+
+void WarpLidar::receive_all(void* buffer, size_t bytes) {
   auto* p = static_cast<char*>(buffer);
   while (bytes) {
     pollfd descriptor{socket_, POLLIN, 0};
@@ -103,28 +136,58 @@ void WarpLidar::receive(void* buffer, size_t bytes) {
     bytes -= n;
   }
 }
-void WarpLidar::scan(const mjModel* model, const mjData* data, int site, size_t cursor,
-                     unsigned rays, std::vector<std::array<double, 3>>& points,
-                     std::vector<uint32_t>& slots) {
-  uint64_t offset = cursor;
-  send(&offset, sizeof(offset));
-  send(&rays, sizeof(rays));
-  send(data->geom_xpos, 3 * model->ngeom * sizeof(mjtNum));
-  send(data->geom_xmat, 9 * model->ngeom * sizeof(mjtNum));
-  send(data->site_xpos + 3 * site, 3 * sizeof(mjtNum));
-  send(data->site_xmat + 9 * site, 9 * sizeof(mjtNum));
-  uint32_t count;
-  receive(&count, sizeof(count));
-  if (count > rays) throw std::runtime_error("Invalid MID360 Warp return count");
-  points.resize(count);
-  receive(points.data(), count * sizeof(points[0]));
-  slots.resize(count);
-  receive(slots.data(), count * sizeof(slots[0]));
-  for (size_t i = 0; i < slots.size(); ++i)
-    if (slots[i] >= rays || (i && slots[i] <= slots[i - 1]))
-      throw std::runtime_error("Invalid MID360 Warp acquisition slots");
-  for (const auto& p : points)
-    for (double v : p)
-      if (!std::isfinite(v)) throw std::runtime_error("Nonfinite MID360 Warp point");
+
+void WarpLidar::submit(const mjModel* model, const mjData* data, int site, uint64_t epoch,
+                       size_t cursor, unsigned rays) {
+  (void)model;
+  if (rays == 0 || rays > kMaxRays) throw std::invalid_argument("Invalid MID360 ray count");
+  const uint64_t offset = cursor;
+  const uint32_t count = rays;
+  char* out = send_buffer_.data();
+  std::memcpy(out, &epoch, sizeof(epoch));
+  out += sizeof(epoch);
+  std::memcpy(out, &offset, sizeof(offset));
+  out += sizeof(offset);
+  std::memcpy(out, &count, sizeof(count));
+  out += sizeof(count);
+
+  auto* poses = reinterpret_cast<float*>(out);
+  for (int32_t gid : active_geoms_) {
+    const mjtNum* pos = data->geom_xpos + 3 * gid;
+    const mjtNum* mat = data->geom_xmat + 9 * gid;
+    for (int i = 0; i < 3; ++i) *poses++ = static_cast<float>(pos[i]);
+    for (int i = 0; i < 9; ++i) *poses++ = static_cast<float>(mat[i]);
+  }
+  const mjtNum* site_pos = data->site_xpos + 3 * site;
+  const mjtNum* site_mat = data->site_xmat + 9 * site;
+  for (int i = 0; i < 3; ++i) *poses++ = static_cast<float>(site_pos[i]);
+  for (int i = 0; i < 9; ++i) *poses++ = static_cast<float>(site_mat[i]);
+
+  send_all(send_buffer_.data(), send_buffer_.size());
+  ++in_flight_;
+}
+
+bool WarpLidar::try_receive(uint64_t& epoch, uint32_t& rays, std::vector<float>& ranges) {
+  if (in_flight_ == 0) return false;
+  pollfd descriptor{socket_, POLLIN, 0};
+  int status;
+  do {
+    status = poll(&descriptor, 1, 0);
+  } while (status < 0 && errno == EINTR);
+  if (status <= 0) return false;
+  receive_one(epoch, rays, ranges);
+  return true;
+}
+
+void WarpLidar::receive_one(uint64_t& epoch, uint32_t& rays, std::vector<float>& ranges) {
+  if (in_flight_ == 0) throw std::logic_error("MID360 Warp receive with no in-flight request");
+  char header[kReplyHeaderBytes];
+  receive_all(header, sizeof(header));
+  std::memcpy(&epoch, header, sizeof(epoch));
+  std::memcpy(&rays, header + sizeof(epoch), sizeof(rays));
+  if (rays == 0 || rays > kMaxRays) throw std::runtime_error("Invalid MID360 Warp return count");
+  ranges.resize(rays);
+  receive_all(ranges.data(), static_cast<size_t>(rays) * sizeof(float));
+  --in_flight_;
 }
 }  // namespace sentry

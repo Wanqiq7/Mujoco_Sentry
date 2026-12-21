@@ -1,36 +1,26 @@
 """Exercise the installed adapter callbacks without creating a node or publishing to DDS."""
 
-import logging
 import math
-from pathlib import Path
 
 from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
-from sentry_simulation import cmd_vel_adapter
-from parameters import literals
+from sentry_sim_runtime import cmd_vel_adapter
 
 
 class Adapter(cmd_vel_adapter.SentrySimCmdAdapter):
-    # Replace ROS transport and the clock, not yaw prediction, timeout, or conversion.
+    # Replace ROS transport and the clock while keeping yaw prediction and conversion.
     def __init__(self):
-        self._command_timeout = literals(
-            Path(cmd_vel_adapter.__file__), "declare_parameter"
-        )["command_timeout"]
         self._input_frame = "camera_init"
-        self._gimbal_topic = ""
         self._tf_buffer = self
         self._predict_body_yaw = True
-        self._sent_timeout_stop = False
-        self._last_command_time = self._last_passage_time = None
+        self._passage_active = False
+        self._odometry = None
         self.output = None
 
     def lookup_transform(self, parent, child, time):
         if (parent, child) != ("camera_init", "base_link"):
             raise ValueError((parent, child))
         return self.transform
-
-    def get_logger(self):
-        return logging.getLogger("adapter")
 
     def _now_seconds(self):
         return self.tick * 1000000 * 1e-9
@@ -61,8 +51,6 @@ class Adapter(cmd_vel_adapter.SentrySimCmdAdapter):
             msg.linear.y = event.y
             msg.angular.z = event.w
             self._command_callback(msg)
-        if tick % 50 == 0:
-            self._watchdog_callback()
         if self.output is None or not downstream:
             return [0, 0, 0, 0, int(event.reset)]
         return [

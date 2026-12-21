@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <geometry_msgs/msg/twist.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <iostream>
@@ -11,6 +12,7 @@
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int32.hpp>
+#include <string_view>
 #include <thread>
 
 #include "app.hpp"
@@ -38,12 +40,17 @@ int main(int argc, char** argv) try {
   if (options.desktop_gamepad && (options.headless || options.config.kinematic))
     throw std::runtime_error("Gamepad input requires the ROS window in dynamics mode");
   options.config.lidar_segments = 10;
+  // Stream each 2400-ray acquisition to the guard without waiting for the other nine.
+  const char* avoidance = std::getenv("SENTRY_RMUC_AVOIDANCE");
+  options.config.publish_lidar_segments = avoidance && std::string_view(avoidance) == "full" &&
+                                          options.scene.filename() == "rmuc_2026.xml";
   auto node = std::make_shared<rclcpp::Node>("sentry_mujoco");
   bool reset = false;
   sentry::Playback playback(options.rate.value_or(1.));
   auto clock = node->create_publisher<rosgraph_msgs::msg::Clock>("/clock", 10);
   auto truth = node->create_publisher<nav_msgs::msg::Odometry>("/sim/ground_truth/odom", 100);
   auto contact_count = node->create_publisher<std_msgs::msg::UInt32>("/sim/contact_count", 100);
+  auto firmware_tasks = node->create_publisher<std_msgs::msg::UInt32>("/sim/firmware/tasks", 10);
   if (options.xml.empty()) options.xml = std::filesystem::current_path() / "sentry.xml";
   sentry::prepare_model(options);
   sentry::Session sim(options.xml, options.config);
@@ -54,13 +61,7 @@ int main(int argc, char** argv) try {
   int64_t authority_since = 0;
   double simulation_time = 0.;
   auto last_authority = SteadyClock::time_point::min();
-  auto last_command = SteadyClock::time_point::min();
-  auto last_status = SteadyClock::time_point::min();
   std::string navigation_status = "WAITING FOR NAVIGATION SERVER";
-  const auto posture_authorized = [&] {
-    return navigation_status == "NAVIGATING" || navigation_status == "WAITING FOR POSTURE" ||
-           navigation_status == "WAITING FOR NAVIGATION FEEDBACK";
-  };
   const auto remote_output = node->create_publisher<std_msgs::msg::Bool>(
       "/sim/gamepad/connected", rclcpp::QoS(1).transient_local());
   const auto authority_output = node->create_publisher<std_msgs::msg::Bool>("/sim/gamepad/autonomy", 1);
@@ -68,8 +69,6 @@ int main(int argc, char** argv) try {
       "/sim/gamepad/navigation_status", 1,
       [&](const std_msgs::msg::String& message) {
         navigation_status = message.data;
-        last_status = SteadyClock::now();
-        if (options.desktop_gamepad && autonomy && !posture_authorized()) sim.clear_posture();
       });
   auto pause_input = node->create_subscription<std_msgs::msg::Bool>(
       "/sim/pause", 10, [&](const std_msgs::msg::Bool& message) {
@@ -83,21 +82,12 @@ int main(int argc, char** argv) try {
       });
   auto reset_input = node->create_subscription<std_msgs::msg::Empty>(
       "/sim/reset", 10, [&](const std_msgs::msg::Empty&) { reset = true; });
-  sim.freeze_patrol(true);
   sentry::RosSensors sensors(*node, sim, options.model_dir / "360_asm.urdf");
   auto posture_input = node->create_subscription<sensor_msgs::msg::JointState>(
       options.desktop_gamepad ? "/sim/gamepad/joint_targets" : "/sim/gimbal/joint_targets",
       10, [&](const sensor_msgs::msg::JointState& message) {
-        if (options.desktop_gamepad &&
-            (!autonomy || !posture_authorized() || playback.paused() ||
-             last_status == SteadyClock::time_point::min() ||
-             SteadyClock::now() - last_status >= std::chrono::milliseconds(350))) return;
-        if (options.desktop_gamepad) {
-          const auto target_time = nanoseconds(message.header.stamp);
-          const auto now = nanoseconds(stamp(simulation_time));
-          if (target_time <= authority_since || target_time > now || now - target_time >= 250'000'000)
-            return;
-        }
+        if (options.desktop_gamepad && (!autonomy ||
+            nanoseconds(message.header.stamp) <= authority_since)) return;
         if (message.name != std::vector<std::string>{"360_ref_ref1_frame", "yaw_joint1",
                                                      "yaw_joint2", "yaw_joint5"} ||
             message.position.size() != 4)
@@ -106,29 +96,21 @@ int main(int argc, char** argv) try {
                          [](double a) { return std::isfinite(a); }))
           return;
         const auto& p = message.position;
-        if (p[2] < -1.6 || p[2] > 0 || p[3] < 0 || p[3] > 1.6 || std::abs(p[1]) > .73303829) return;
         sim.posture(p[0], p[1], p[2], p[3]);
       });
   sentry::Session::Motion motion = sentry::Session::Motion::Navigation;
   sim.command_body(0, 0, 0, motion);
   auto velocity_input = node->create_subscription<geometry_msgs::msg::Twist>(
       "/sim/cmd_vel", 10, [&](const geometry_msgs::msg::Twist& message) {
-        if (options.desktop_gamepad) return;
-        if (std::isfinite(message.linear.x) && std::isfinite(message.linear.y) &&
-            std::isfinite(message.angular.z))
+        if (!options.desktop_gamepad)
           sim.command_body(message.linear.x, message.linear.y, message.angular.z, motion);
       });
   const auto gated_velocity = node->create_subscription<geometry_msgs::msg::TwistStamped>(
       "/sim/gamepad/navigation_velocity", 1, [&](const geometry_msgs::msg::TwistStamped& message) {
-        if (!options.desktop_gamepad || !autonomy || playback.paused()) return;
+        if (!options.desktop_gamepad || !autonomy) return;
         const auto command_time = nanoseconds(message.header.stamp);
-        const auto now_ns = nanoseconds(stamp(simulation_time));
-        if (message.header.frame_id != "base_link" || command_time <= authority_since ||
-            command_time > now_ns || now_ns - command_time >= 250'000'000) return;
+        if (message.header.frame_id != "base_link" || command_time <= authority_since) return;
         const auto& twist = message.twist;
-        if (!std::isfinite(twist.linear.x) || !std::isfinite(twist.linear.y) ||
-            !std::isfinite(twist.angular.z)) return;
-        last_command = SteadyClock::now();
         sim.command_body(twist.linear.x, twist.linear.y, twist.angular.z, motion);
       });
   auto mode_input = node->create_subscription<std_msgs::msg::String>(
@@ -144,7 +126,8 @@ int main(int argc, char** argv) try {
   sentry::record_provenance(options);
   std::unique_ptr<sentry::RosView> view;
   if (!options.headless)
-    view = std::make_unique<sentry::RosView>(sim, playback, options.width, options.height);
+    view = std::make_unique<sentry::RosView>(sim, playback, options.width, options.height,
+                                             options.viewer_fps);
   std::string gamepad_status;
   const auto started = std::chrono::steady_clock::now();
   playback.reset_pacing();
@@ -154,18 +137,17 @@ int main(int argc, char** argv) try {
     if (view && !view->update(reset)) break;
     if (reset) break;
     if (pad) {
-      pad->poll(!playback.paused() && view->focused());
+      pad->poll();
       pad->apply(sim);
       input = pad->input();
       const auto now = SteadyClock::now();
-      const bool requested = !playback.paused() && view->focused() && pad->autonomy();
+      const bool requested = pad->autonomy();
       if (requested != autonomy || last_authority == SteadyClock::time_point::min() ||
           now - last_authority >= std::chrono::milliseconds(50)) {
         if (requested != autonomy) {
           authority_since = nanoseconds(stamp(simulation_time));
           sim.clear_navigation_command();
           sim.clear_posture();
-          last_command = SteadyClock::time_point::min();
         }
         autonomy = requested;
         std_msgs::msg::Bool message;
@@ -175,20 +157,12 @@ int main(int argc, char** argv) try {
         remote_output->publish(message);
         last_authority = now;
       }
-      if (last_command != SteadyClock::time_point::min() &&
-          now - last_command >= std::chrono::milliseconds(350)) {
-        sim.clear_navigation_command();
-        sim.clear_posture();
-        last_command = SteadyClock::time_point::min();
-      }
     }
     if (!playback.take_step()) {
-      if (pad && playback.paused()) view->gamepad_status("OFFLINE / CENTER STICKS");
       playback.idle();
       continue;
     }
-    sim.step();
-    sim.forward();
+    sim.step_with_sensors();
     sensors.publish(sim);
     auto sample = sim.sample();
     if (pad) {
@@ -229,12 +203,16 @@ int main(int argc, char** argv) try {
     pose.twist.twist.angular.z = velocity[2];
     truth->publish(pose);
     if (tick % 5 == 0) {
+      std_msgs::msg::UInt32 tasks;
+      tasks.data = sample.firmware_tasks;
+      firmware_tasks->publish(tasks);
       std_msgs::msg::UInt32 count;
       count.data = data->ncon;
       contact_count->publish(count);
     }
     ++tick;
   }
+  if (view) view->finish();
   const double wall =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
   std::cout << "ROS simulation seconds=" << sim.sample().time << " wall seconds=" << wall

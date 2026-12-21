@@ -19,25 +19,19 @@ std::optional<RemoteInput> Gamepad::update(std::optional<GamepadSample> sample) 
   };
   const float forward = normalize(-sample->left_y), lateral = normalize(sample->left_x);
   const float yaw = normalize(-sample->right_x), pitch = normalize(-sample->right_y);
-  const bool neutral = forward == 0 && lateral == 0 && yaw == 0 && pitch == 0;
   const auto pressed = [&](GamepadSample::Button button) {
-    return seen_ && sample->buttons[button] && !previous_[button];
+    return sample->buttons[button] && !previous_[button];
   };
-  if (centered_) {
-    if (pressed(GamepadSample::Relax)) input_.motion = RemoteInput::Motion::Relax;
-    else if (pressed(GamepadSample::Follow)) input_.motion = RemoteInput::Motion::Follow;
-    else if (pressed(GamepadSample::Rotor)) input_.motion = RemoteInput::Motion::Rotor;
-    if (pressed(GamepadSample::Manual)) input_.autonomy = false;
-    else if (pressed(GamepadSample::Auto) && neutral) input_.autonomy = true;
-    if (pressed(GamepadSample::Unfold)) input_.folded = false;
-    else if (pressed(GamepadSample::Fold)) input_.folded = true;
-    if (pressed(GamepadSample::Common)) input_.vision = false;
-    else if (pressed(GamepadSample::Vision)) input_.vision = true;
-  }
+  if (pressed(GamepadSample::Relax)) input_.motion = RemoteInput::Motion::Relax;
+  else if (pressed(GamepadSample::Follow)) input_.motion = RemoteInput::Motion::Follow;
+  else if (pressed(GamepadSample::Rotor)) input_.motion = RemoteInput::Motion::Rotor;
+  if (pressed(GamepadSample::Manual)) input_.autonomy = false;
+  else if (pressed(GamepadSample::Auto)) input_.autonomy = true;
+  if (pressed(GamepadSample::Unfold)) input_.folded = false;
+  else if (pressed(GamepadSample::Fold)) input_.folded = true;
+  if (pressed(GamepadSample::Common)) input_.switch_c = RemoteInput::SwitchPosition::Middle;
+  else if (pressed(GamepadSample::Vision)) input_.switch_c = RemoteInput::SwitchPosition::Down;
   previous_ = sample->buttons;
-  seen_ = true;
-  centered_ |= neutral;
-  if (!centered_) return std::nullopt;
   input_.forward = forward;
   input_.lateral = lateral;
   input_.yaw = yaw;
