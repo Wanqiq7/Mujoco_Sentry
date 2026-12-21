@@ -1,0 +1,21 @@
+.venv/
+build/
+output/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+!README.md
+!tests/
+!tests/**
+!integrations/
+!integrations/**
+/reports/
+/config/pitch/pitch_train_mytest.yaml
+
+# Keep source exceptions above from admitting generated Python caches.
+**/__pycache__/
+*.py[cod]

@@ -1,0 +1,15 @@
+schema: 1
+architecture: [8, 32, 32, 1]
+activation: relu
+dtype: float32
+dt_s: 0.001
+torque_limit_nm: 2.0
+observations:
+  - {name: theta, unit: rad, offset: 0.0, scale: 1.0}
+  - {name: q_joint, unit: rad, offset: 0.08726646259971647, scale: 0.5235987755982988}
+  - {name: omega_world, unit: rad/s, offset: 0.0, scale: 2.0}
+  - {name: omega_joint, unit: rad/s, offset: 0.0, scale: 2.0}
+  - {name: theta_error, unit: rad, offset: 0.0, scale: 0.5235987755982988}
+  - {name: reference_velocity, unit: rad/s, offset: 0.0, scale: 2.0}
+  - {name: reference_acceleration, unit: rad/s^2, offset: 0.0, scale: 20.0}
+  - {name: previous_submitted_torque, unit: N*m, offset: 0.0, scale: 2.0}

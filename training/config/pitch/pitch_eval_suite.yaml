@@ -1,0 +1,10 @@
+schema: 1
+seed: 10001
+duration_s: 10.0
+random_episodes: 100
+hold_deg: [-24, -20, -10, 0, 5, 10, 20, 30, 34]
+trajectories: [sweep, sine, reversal]
+stress_cases: true
+thresholds:
+  nominal: {hold_rms_deg: 0.2, tracking_rms_deg: 0.5, p99_deg: 1.5, slew_rms_nm_s: 100.0, delta_p99_nm: 0.2}
+  full: {hold_rms_deg: 0.5, tracking_rms_deg: 1.0, p99_deg: 3.0, slew_rms_nm_s: 150.0, delta_p99_nm: 0.3}

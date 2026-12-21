@@ -1,0 +1,36 @@
+schema: 1
+assets: ../../../assets
+template: scene-template.xml
+urdf: cad/360_asm.urdf
+joint: yaw_joint5
+body: small_pitch
+imu_site: gimbal_imu
+actuator: motor_pitch
+calibration:
+  version: cad-unfolded-v1
+  hardware_verified: false
+  cad_zero_rad: 1.6
+  joint_sign: -1
+  firmware_zero_rad: 0.8
+  world_offset_rad: 0.0
+  control_pitch_sign: -1
+  fixed_joints:
+    360_ref_ref1_frame: 0.7853981633974483
+    yaw_joint1: 0.0
+    yaw_joint2: -1.6
+    yaw_joint3: -1.6
+    yaw_joint4: -1.6
+protection_rad: [-0.4363323129985824, 0.6108652381980153]
+reference_rad: [-0.4188790204786391, 0.5934119456780721]
+dt_s: 0.001
+max_velocity_rad_s: 2.0
+max_acceleration_rad_s2: 20.0
+max_actual_velocity_rad_s: 4.0
+torque_limit_nm: 2.0
+protocol:
+  position_range_rad: [-6.283185307179586, 6.283185307179586]
+  position_bits: 16
+  velocity_range_rad_s: [-30.0, 30.0]
+  velocity_bits: 12
+  torque_range_nm: [-10.0, 10.0]
+  torque_bits: 12

@@ -1,0 +1,24 @@
+schema: 1
+seed: 1
+num_envs: 1024
+steps_per_env: 256
+iterations: 2000
+save_interval: 50
+episode_s: 10.0
+stages:
+  - {until: 100, task: nearby, randomization: none}
+  - {until: 400, task: full, randomization: none}
+  - {until: 600, task: continuous, randomization: none}
+  - {until: 1200, task: continuous, randomization: physics}
+  - {until: 2000, task: continuous, randomization: full}
+reward: {angle: 4.0, velocity: 0.5, torque: 0.1, slew: 0.01, failure: 5.0}
+ppo:
+  learning_rate: 0.0003
+  gamma: 0.9980019986673331
+  lam: 0.9801986733067553
+  entropy_coef: 0.001
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  clip_param: 0.2
+  desired_kl: 0.01
+  max_grad_norm: 1.0
