@@ -1,0 +1,32 @@
+<mujoco>
+  <!-- Waypoints: minimum active goal, speed (m/s), world x, world y.
+       First tuple is the spawn. Move via the gaps on either side of the west base.
+       The orange patrol shuttles back and forth independently. -->
+  <custom>
+    <numeric name="red" data="0 0 8.65 5.32   2 1.02 1.55 5.32   3 1 1.55 9.02   3 1 2.05 9.02   8 1.05 8.60 9.02"/>
+    <numeric name="blue" data="0 0 6.35 4.48   2 .80 4.42 6.32   3 1 4.42 9.57   8 .97 9.52 9.57"/>
+    <numeric name="cyan" data="0 0 20.95 9.38   6 1.2 26.70 9.38"/>
+    <numeric name="orange" data="0 0 8.90 6.25   0 .72 8.90 8.25"/>
+  </custom>
+  <worldbody>
+    <!-- Template. Radius matches the 0.321 m navigation footprint. Actuators
+         follow the cross-slope, with finite force on contact with the primary. -->
+    <body gravcomp="1">
+      <inertial mass="16" pos="0 0 .22" diaginertia=".55 .55 .6"/>
+      <joint name="x" type="slide" axis="1 0 0"/>
+      <joint name="y" type="slide" axis="0 1 0"/>
+      <joint name="z" type="slide" axis="0 0 1"/>
+      <geom name="base" type="cylinder" size=".321 .105" pos="0 0 .17"/>
+      <geom name="ring" type="cylinder" size=".268 .023" pos="0 0 .297" rgba=".07 .09 .13 1"/>
+      <geom name="tower" type="cylinder" size=".178 .104" pos="0 0 .424"/>
+      <geom name="cap" type="cylinder" size=".19 .021" pos="0 0 .549" rgba=".12 .14 .16 1"/>
+      <geom name="fl" type="cylinder" size=".07 .032" pos=".185 .169 .074" zaxis="1 0 0" rgba=".06 .07 .09 1"/>
+      <geom name="fr" type="cylinder" size=".07 .032" pos=".185 -.169 .074" zaxis="1 0 0" rgba=".06 .07 .09 1"/>
+      <geom name="rl" type="cylinder" size=".07 .032" pos="-.185 .169 .074" zaxis="1 0 0" rgba=".06 .07 .09 1"/>
+      <geom name="rr" type="cylinder" size=".07 .032" pos="-.185 -.169 .074" zaxis="1 0 0" rgba=".06 .07 .09 1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position kp="4000" kv="440" forcerange="-95 95"/>
+  </actuator>
+</mujoco>

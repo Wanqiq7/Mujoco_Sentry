@@ -34,6 +34,86 @@ The driver sends one map goal (9.55, 5.45) after 11 s when the executor is activ
 
 The fixture declares the left half before the match for GICP cold start. It streams the original 2,400 MID360 rays per 10 ms acquisition and uses the existing `mujoco_flat_v1` dynamic guard profile with the 0.321 m circular footprint. This exercise on the RMUC surface is not a braking calibration for slopes or hardware. The driver exits successfully only when the simulator exits cleanly and navigation reports success. Use `events.log` for timing and `contacts-*.tsv` for collision checks.
 
+### RMUC four-car encounters (02:26–03:20)
+
+Run from this checkout after `./build.bash`, with ROS 2 Jazzy, the navigation installation and the CUDA Warp lidar environment used by the traffic tests. Use a free local ROS domain (default 84). Run one command at a time.
+
+```bash
+tests/navigation/rmuc_convoy.bash all          # 1–8, headless, one continuous session
+tests/navigation/rmuc_convoy.bash sw           # 1–2, independent southwest start
+tests/navigation/rmuc_convoy.bash ne --gui     # 5–6, MuJoCo and RViz
+tests/navigation/rmuc_convoy.bash nw           # 7–8, independent northwest start
+```
+
+All four modes accept `--gui`, `--rate 0.75` (simulation time per wall second) and `--output DIR` (parent of a new run directory). The full mission ends after the first failed goal or timeout. It continues through contact so the log can show whether the robot eventually arrived. A failed test exits with status 1. Do not add the independent scores to the continuous result.
+
+| Goals | Estimated map targets (x and y in metres, heading in degrees) | Traffic |
+| --- | --- | --- |
+| 1–2 | (2.55, 5.15, −32), (9.30, 4.57, −30) | Red approaches from the east and blue crosses diagonally on goal 2. |
+| 3–4 | (9.90, 0.80, −90), (17.95, 1.48, 0) | Red and blue drive north on goal 3 and wait in the northwest. |
+| 5–6 | (24.90, 9.50, 74), (19.90, 9.65, 175) | Cyan approaches from the west at a commanded 1.2 m/s on goal 6. |
+| 7–8 | (9.58, 9.63, 165), (3.30, 9.30, 180) | Red and blue drive east on goal 8. |
+
+The video shows measured poses and cuts the middle of the route. All targets are estimates. Goals 3 and 4 use the lower tunnel exits in `tunnel_matrix.py`. Goal 2 is shifted north to clear the local map edge. The final display of (3.25, 9.28, 179°) is a measured pose. The video reports 8/8, no contact and 5.6 cm final error at a 2.0 m/s speed limit. These are comparison values. This fixture retains the traffic profile with MINCO capped at 1.25 m/s and the existing tunnel controller at 1.5 m/s.
+
+All four patrols are present throughout. Orange shuttles independently. The 0.321 m radius bodies in `assets/worlds/rmuc-2026/convoy.xml` approximate the navigation footprint with force-limited slides. They reflect lidar and collide with the primary and each other. They follow a prescribed surface height with fixed heading and no terrain contact or independent firmware. Segment starts place the other patrols at their corresponding staging positions. The driver sends map goals through the navigation panel interface. Only the simulator gets the goal index for starting patrols. GICP cold start uses the declared starting half (east for `ne`). No vehicle coordinates or velocities from the simulator enter the planner.
+
+#### Watching the run
+
+Set `NAVIGATION_PREFIX` to the install directory if different from `~/Sentry/navi_minco_bit_jazzy/install`. GUI mode needs a display, the matching source tree (`NAVIGATION_ROOT`, default parent of the install directory), rsync, patch, CMake and Ninja. It compiles a private copy of `minco_planner` under `build/convoy` on the first run and verifies library resolution. The patch reads the observation and bound velocity query at planning time. A timer samples the latest snapshot. No external source or installation is patched. Headless mode uses the installed library.
+
+RViz follows `base_link`. The orange trail is the localized map trajectory and the existing `/opt_path_vis` display shows the planned path. On `/sentry/convoy/plan`, red and amber boxes show confirmed and tentative tracks. Labels give track ID and estimated speed. Yellow arrows show one second of estimated motion. The colored grid shows the distance penalty sampled from the planner's velocity field. Blue to red corresponds to increasing penalty, saturated at 0.65 m. A stationary or unconfirmed track may have no colored area. Display markers are observations and may have gaps or false positives.
+
+To inspect the latest recorded model for a scenario without running ROS, use a Python environment with MuJoCo 4.1 and a display. The viewer restores the starting pose from `mission.json` and keeps the model stationary. Omit `--overview` for a close view of the primary. Supply `--output DIR` if the runs are stored elsewhere.
+
+```bash
+python3 tests/navigation/convoy/view_model.py all --overview
+```
+
+#### Scoring and replay
+
+Each run prints a unique directory under `output/convoy`. Start with `summary.json` and `mission.json`. Inspect `events.log` for action feedback, `paths.jsonl` for planned paths, `console.log` for tracking, braking and tunnel decisions, and `audit-result.json` for the external navigation audit. `convoy-*.csv` records simulated XY positions and two contact bit masks at 1 kHz, in red, blue, cyan, orange bit order. Count each tick with primary contact once, including simultaneous contact with multiple cars. Distances are centre-to-centre. Contact requires actual MuJoCo contact with nonpositive distance. Missing or incomplete evidence invalidates a run.
+
+A moving encounter requires a designated patrol within 2 m while its goal is active, with measured speed at least 0.30 m/s and direction cosine at least 0.90 relative to the expected approach. The primary may be yielding. Endpoint error is measured at the last sample after the final success and a one-second dwell. It is absent if the last goal was missed. Passing requires all goals and encounters, zero vehicle contact, complete evidence, a clean exit and an unchanged audit. GUI runs also require trail, box, speed, arrow and field messages.
+
+```bash
+python3 tests/navigation/convoy/score.py "$RUN"
+python3 tests/navigation/convoy/plot.py "$ALL" "$SW" "$NE" "$NW" --output trajectories.png
+python3 -m unittest discover -s tests/navigation/convoy
+```
+
+Use actual run directories for the variables. Offline scoring requires NumPy. The optional plot also uses Matplotlib and Pillow.
+
+#### 会车测试术语
+
+**主车**
+接受导航目标、在场地中行驶的被测哨兵。
+
+**陪测车**
+在场地中按指定路线运动、与主车形成会车情形的车辆。片中所说的“四台同尺寸动态小车”指四台陪测车。
+_Avoid_: 目标点、导航目标
+
+**导航目标**
+要求主车到达的指定位置和朝向。画面中报告的主车实测位姿与下发的导航目标可能存在偏差。
+
+**跟踪目标**
+感知系统根据观测持续关联的物体。受遮挡、漏检或误检影响，跟踪目标数量可能与场内陪测车数量不同。
+
+**连续任务**
+主车在同一场地内依次前往八个导航目标，途中连续经历西南、东北和西北三段会车。
+
+**分段复测**
+从某一段独立的起始状态出发，单独复现该段会车。各段的独立成绩不能合并为一次连续任务的成绩。
+
+**会车**
+主车在指定路段接近按预期方向行驶的陪测车。即使主车停车让行，也可能发生会车。
+
+**车间接触**
+两车实体发生接触。多车同时接触主车时，主车的接触总时长只计一次。
+
+**终点误差**
+任务结束时主车中心与该任务最后一个导航目标的平面距离。未到达最后一个导航目标时不计终点误差。
+
 ## Component checks
 
 Run from the simulator checkout after `./build.bash`. These tests are not runtime dependencies. Each run uses a **new** output path. Use the selected navigation workspace for both `NAVIGATION_ROOT` (source checkout) and `NAVIGATION_PREFIX` (its `install`). The command probe additionally needs the firmware checkout selected by `PLDX_SOURCE_DIR`. It exercises the current MuJoCo command adapter offline against the shared firmware/bridge reference.

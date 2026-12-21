@@ -82,6 +82,16 @@ int main(int argc, char** argv) try {
       });
   auto reset_input = node->create_subscription<std_msgs::msg::Empty>(
       "/sim/reset", 10, [&](const std_msgs::msg::Empty&) { reset = true; });
+  rclcpp::Subscription<std_msgs::msg::UInt32>::SharedPtr traffic;
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr finish_input;
+  bool finish = false;
+  if (mj_name2id(sim.model(), mjOBJ_NUMERIC, "convoy_start") >= 0) {
+    finish_input = node->create_subscription<std_msgs::msg::Empty>(
+        "/sim/convoy/finish", 1, [&](const std_msgs::msg::Empty&) { finish = true; });
+    traffic = node->create_subscription<std_msgs::msg::UInt32>(
+        "/sim/convoy/goal", 1,
+        [&](const std_msgs::msg::UInt32& message) { sim.traffic_goal(message.data); });
+  }
   sentry::RosSensors sensors(*node, sim, options.model_dir / "360_asm.urdf");
   auto posture_input = node->create_subscription<sensor_msgs::msg::JointState>(
       options.desktop_gamepad ? "/sim/gamepad/joint_targets" : "/sim/gimbal/joint_targets",
@@ -135,7 +145,7 @@ int main(int argc, char** argv) try {
     std::optional<sentry::RemoteInput> input;
     rclcpp::spin_some(node);
     if (view && !view->update(reset)) break;
-    if (reset) break;
+    if (reset || finish) break;
     if (pad) {
       pad->poll();
       pad->apply(sim);

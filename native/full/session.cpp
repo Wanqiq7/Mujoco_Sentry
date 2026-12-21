@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "contact_trace.hpp"
+#include "convoy.hpp"
 #include "host_wire.hpp"
 #include "omni_contact.hpp"
 #include "plant.hpp"
@@ -78,6 +79,8 @@ struct Session::Impl {
     mj_getState(model.get(), data.get(), prepared_state.data(), prepared_fields);
     prepared_options = model->opt;
   }
+  std::array<Patrol, 4> convoy{};
+  unsigned active_goal = 0;
   int traffic_drive = -1;
   const mjtNum* traffic_motion = nullptr;
   uint64_t ticks = 0;
@@ -94,6 +97,13 @@ struct Session::Impl {
   int imu_site, imu_accel_adr, chassis;
   void reset_physics() {
     mj_resetDataKeyframe(model.get(), data.get(), 0);
+    active_goal = 0;
+    const auto index = mj_name2id(model.get(), mjOBJ_NUMERIC, "convoy_start");
+    if (index >= 0) {
+      const auto start = model->numeric_data[model->numeric_adr[index]];
+      for (size_t i = 0; i < convoy.size(); ++i)
+        convoy[i].reset(model.get(), cart_names[i], static_cast<int>(start));
+    }
     // The static scene path reuses flex vertices and collision BVHs from mjData.
     // Populate them once after each reset, including the initial spawn.
     if (model->nflex) mj_forward(model.get(), data.get());
@@ -191,6 +201,8 @@ struct Session::Impl {
     const auto reply = application->exchange(input);
     tasks = reply.task_count;
     plant->actuate(reply);
+    if (convoy.front().route)
+      for (auto& car : convoy) car.update(data.get(), kSimulationPeriodSeconds, active_goal);
     if (traffic_drive >= 0) {
       const auto* motion = traffic_motion;
       const double progress = (ticks * kSimulationPeriodSeconds - motion[0]) / motion[1];
@@ -225,6 +237,9 @@ Session::Session(const std::filesystem::path& file, const Config& c)
   }
 }
 Session::~Session() { impl_->trace->end_round(impl_->ticks); }
+void Session::traffic_goal(unsigned goal) {
+  if (goal <= 8 && goal > impl_->active_goal) impl_->active_goal = goal;
+}
 void Session::step() { impl_->step(false); }
 void Session::step_with_sensors() { impl_->step(true); }
 void Session::forward() { impl_->forward(); }

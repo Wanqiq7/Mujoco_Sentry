@@ -89,7 +89,7 @@ struct RosView::Impl {
     visual.geomgroup[3] = 0;
     visual.flexgroup[3] = 0;
     camera.type = mjCAMERA_FREE;
-    camera.distance = 3.0;
+    camera.distance = mj_name2id(sim.model(), mjOBJ_NUMERIC, "convoy_start") >= 0 ? 9.0 : 3.0;
     camera.azimuth = 135;
     camera.elevation = -30;
     for (int i = 0; i < 3; ++i) previous_position[i] = camera.lookat[i] = sim.data()->qpos[i];

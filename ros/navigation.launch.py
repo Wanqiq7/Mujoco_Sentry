@@ -108,6 +108,8 @@ def build(output, phase, world, templates, gamepad=False):
             gicp["recovery"].update(source_min_frames=4, source_max_frames=6, init_confirm_windows=3)
         if world == "rmuc-2026" and os.environ.get("SENTRY_RMUC_START_SIDE") == "left":
             gicp["recovery"]["cold_start_region_bounds"] = [0.0, 14.6, -1.0, 16.0]
+        if world == "rmuc-2026" and os.environ.get("SENTRY_RMUC_START_SIDE") == "right":
+            gicp["recovery"]["cold_start_region_bounds"] = [14.6, 29.2, -1.0, 16.0]
         gicp["results"] = {"enable": True, "path": str(output / "gicp-results.csv")}
         parameters = output / "gicp.yaml"
         parameters.write_text(yaml.safe_dump(params))

@@ -88,6 +88,7 @@ class Session {
   explicit Session(const std::filesystem::path& model, const Config& config = {});
   ~Session();
   Session(const Session&) = delete;
+  void traffic_goal(unsigned goal);
   void step();
   // Advance one fixed step and refresh all derived state at its timestamp.
   // Intended for synchronous sensor consumers (ROS); never changes the period.

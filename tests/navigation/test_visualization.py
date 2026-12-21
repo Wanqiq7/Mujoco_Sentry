@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -79,6 +80,21 @@ class NavigationViewTest(unittest.TestCase):
         expected["Window Geometry"] = {"Width": 1717}
         expected["Visualization Manager"]["Displays"][1]["Name"] = "MPC Controller"
         self.assertEqual(self.render(view), expected)
+        self.assertEqual(yaml.safe_load(self.template.read_text()), self.base)
+
+    @patch.dict("os.environ", {"SENTRY_CONVOY_VIEW": "1"})
+    def test_convoy_view_follows_localization_and_adds_diagnostics(self):
+        view = self.render(navigation_view(self.share, "rmuc-2026"))
+        manager = view["Visualization Manager"]
+        self.assertEqual(manager["Views"]["Current"]["Target Frame"], "base_link")
+        displays = manager["Displays"][-2:]
+        self.assertEqual(
+            [(d["Class"], d["Topic"]["Value"]) for d in displays],
+            [
+                ("rviz_default_plugins/MarkerArray", "/sentry/convoy/plan"),
+                ("rviz_default_plugins/Path", "/sentry/convoy/driven"),
+            ],
+        )
         self.assertEqual(yaml.safe_load(self.template.read_text()), self.base)
 
     def test_slalom_has_editor_and_frozen_waypoints_after_reset(self):

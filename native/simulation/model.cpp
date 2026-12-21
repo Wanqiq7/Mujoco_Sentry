@@ -16,6 +16,7 @@
 #include <unordered_map>
 
 #include "omni_contact.hpp"
+#include "convoy.hpp"
 #include "simulation_time.hpp"
 namespace sentry {
 namespace {
@@ -72,6 +73,63 @@ fs::path compatible_mesh(const fs::path& source, const fs::path& output) {
   if (!input || !obj)
     throw std::runtime_error("Failed to convert full CAD mesh: " + source.string());
   return converted;
+}
+void add_convoy(tinyxml2::XMLDocument& scene, XMLElement* custom, const fs::path& dir,
+                int start) {
+  tinyxml2::XMLDocument source;
+  load(source, dir / "convoy.xml");
+  auto* root = source.RootElement();
+  auto* model = scene.RootElement();
+  auto* key = required(required(model, "keyframe"), "key");
+  auto* initial = scene.NewElement("numeric");
+  initial->SetAttribute("name", "convoy_start");
+  initial->SetAttribute("data", start);
+  custom->InsertEndChild(initial);
+  constexpr std::array colors{".94 .10 .12 1", ".12 .31 .98 1", ".02 .85 .95 1", "1 .46 .06 1"};
+  for (size_t i = 0; i < cart_names.size(); ++i) {
+    const std::string name = cart_names[i];
+    auto* route = named(root, "numeric", name);
+    if (!route) throw std::runtime_error("Missing patrol " + name);
+    custom->InsertEndChild(route->DeepClone(&scene));
+    std::istringstream data(attr(route, "data"));
+    double stage, speed, x, y, sx = 0, sy = 0;
+    int count = 0;
+    double previous = 0;
+    while (data >> stage) {
+      if (!(data >> speed >> x >> y) || stage < previous || stage > 8 ||
+          std::floor(stage) != stage || (count == 0 ? stage != 0 : speed <= 0))
+        throw std::runtime_error("Invalid patrol " + name);
+      previous = stage;
+      if (!count || (name != "orange" && stage < start)) {
+        sx = x;
+        sy = y;
+      }
+      ++count;
+    }
+    if (!data.eof() || count < 2) throw std::runtime_error("Incomplete patrol " + name);
+    auto* body = required(required(root, "worldbody"), "body")->DeepClone(&scene)->ToElement();
+    body->SetAttribute("name", (name + "_cart").c_str());
+    std::ostringstream pos;
+    pos << std::setprecision(16) << sx << ' ' << sy << ' ' << lane_height(sy);
+    body->SetAttribute("pos", pos.str().c_str());
+    for (auto* geom = body->FirstChildElement("geom"); geom; geom = geom->NextSiblingElement("geom")) {
+      geom->SetAttribute("name", (name + "_" + attr(geom, "name")).c_str());
+      geom->SetAttribute("contype", 4);
+      geom->SetAttribute("conaffinity", 5);
+      geom->SetAttribute("group", 2);
+      if (!geom->Attribute("rgba")) geom->SetAttribute("rgba", colors[i]);
+    }
+    for (auto* j = body->FirstChildElement("joint"); j; j = j->NextSiblingElement("joint")) {
+      const auto axis = name + "_" + attr(j, "name");
+      j->SetAttribute("name", axis.c_str());
+      auto* drive = required(required(root, "actuator"), "position")->DeepClone(&scene)->ToElement();
+      drive->SetAttribute("name", axis.c_str());
+      drive->SetAttribute("joint", axis.c_str());
+      required(model, "actuator")->InsertEndChild(drive);
+    }
+    required(model, "worldbody")->InsertEndChild(body);
+    key->SetAttribute("qpos", (attr(key, "qpos") + " 0 0 0").c_str());
+  }
 }
 }  // namespace
 void build_model(const fs::path& assets, const fs::path& cad, const fs::path& output,
@@ -296,27 +354,37 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
   // Optional RMUC traffic adds a lidar-visible obstacle, never a second navigation stack.
   if (const char* traffic = std::getenv("SENTRY_RMUC_TRAFFIC")) {
     const std::string mode(traffic);
-    if (world_file.filename() != "rmuc_2026.xml" || (mode != "moving" && mode != "park" && mode != "oncoming"))
-      throw std::runtime_error("Expected RMUC 2026 with moving, park or oncoming traffic");
-    tinyxml2::XMLDocument cart;
-    load(cart, world_file.parent_path() / "traffic.xml");
-    for (auto section : {"worldbody", "actuator"}) {
-      auto* part = required(cart.RootElement(), section)->FirstChildElement();
-      auto* clone = part->DeepClone(&scene)->ToElement();
-      if (mode == "oncoming" && clone->Attribute("name", "red_cart")) {
-        clone->SetAttribute("pos", "8.95 5.45 .050");
-        required(clone, "joint")->SetAttribute("axis", "-1 0 0");
+    if (world_file.filename() != "rmuc_2026.xml")
+      throw std::runtime_error("Traffic requires RMUC 2026");
+    if (mode == "convoy" || mode == "convoy-ne" || mode == "convoy-nw") {
+      add_convoy(scene, custom, world_file.parent_path(),
+                 mode == "convoy-ne"   ? 5
+                 : mode == "convoy-nw" ? 7
+                                       : 1);
+    } else {
+      if (mode != "moving" && mode != "park" && mode != "oncoming")
+        throw std::runtime_error("Expected RMUC 2026 with moving, park or oncoming traffic");
+      tinyxml2::XMLDocument cart;
+      load(cart, world_file.parent_path() / "traffic.xml");
+      for (auto section : {"worldbody", "actuator"}) {
+        auto* part = required(cart.RootElement(), section)->FirstChildElement();
+        auto* clone = part->DeepClone(&scene)->ToElement();
+        if (mode == "oncoming" && clone->Attribute("name", "red_cart")) {
+          clone->SetAttribute("pos", "8.95 5.45 .050");
+          required(clone, "joint")->SetAttribute("axis", "-1 0 0");
+        }
+        required(scene.RootElement(), section)->InsertEndChild(clone);
       }
-      required(scene.RootElement(), section)->InsertEndChild(clone);
+      auto* key = required(required(scene.RootElement(), "keyframe"), "key");
+      key->SetAttribute("qpos", (attr(key, "qpos") + " 0").c_str());
+      // Start time, travel duration and distance. Seal with the startup model for reset.
+      auto* schedule = scene.NewElement("numeric");
+      schedule->SetAttribute("name", "red_motion");
+      schedule->SetAttribute("data", mode == "oncoming" ? "11.25 4.5 3.95"
+                                     : mode == "moving" ? "11.8 12 1.8"
+                                                        : "11.8 1.2 .9");
+      custom->InsertEndChild(schedule);
     }
-    auto* key = required(required(scene.RootElement(), "keyframe"), "key");
-    key->SetAttribute("qpos", (attr(key, "qpos") + " 0").c_str());
-    // Start time, travel duration and distance. Seal with the startup model for reset.
-    auto* schedule = scene.NewElement("numeric");
-    schedule->SetAttribute("name", "red_motion");
-    schedule->SetAttribute("data", mode == "oncoming" ? "11.25 4.5 3.95" :
-                                   mode == "moving" ? "11.8 12 1.8" : "11.8 1.2 .9");
-    custom->InsertEndChild(schedule);
   }
   double start = terrain.start, height = 0;
   const std::array<const char*, 3> sections = {"gentle", "main", "platform"};
