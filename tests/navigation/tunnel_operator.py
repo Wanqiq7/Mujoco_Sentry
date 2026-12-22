@@ -50,6 +50,7 @@ class Trial:
             "operator_probe", parameter_overrides=[Parameter("use_sim_time", value=True)])
         self.tf = TransformBroadcaster(node)
         self.odom = node.create_publisher(Odometry, "/aft_mapped_to_init", 1)
+        self.chassis_odom = node.create_publisher(Odometry, "/chassis/odom", qos_profile_sensor_data)
         self.goal = node.create_publisher(PoseStamped, "/sentry/rviz/goal_pose", 10)
         self.cancel = node.create_publisher(Empty, "/sentry/rviz/cancel", 10)
         self.pause = node.create_publisher(Bool, "/sim/pause", 10)
@@ -153,8 +154,10 @@ class Trial:
         # The executor fixture sends a scripted body-frame command.
         odometry = Odometry()
         odometry.header.stamp = self.pose.header.stamp
+        odometry.child_frame_id = "base_link"
         odometry.pose.pose.orientation.w = 1.
         self.odom.publish(odometry)
+        self.chassis_odom.publish(odometry)
         tf = TransformStamped()
         tf.header.frame_id = "map"
         tf.child_frame_id = "base_link"
@@ -205,7 +208,7 @@ class Trial:
         common = ["--ros-args", "-p", "use_sim_time:=true"]
         self.start(sys.executable, ROS / "navigation_control.py", *common,
                    "-p", "executor_action:=" + EXECUTOR)
-        self.start(sys.executable, ROS / "mujoco_tunnel_navigation.py", *common,
+        self.start(ROOT / "dist/sentry/libexec/sentry-tunnel-navigation", *common,
                    "-p", "tunnel_names:=[home_left]", "-p", "tunnels.home_left.geometry:=" + str(geometry),
                    "-p", f"tunnel_passage_speed:={world['tunnel_passage_speed']}",
                    "-p", f"tunnel_recovery_max_speed:={world['tunnel_recovery_max_speed']}",

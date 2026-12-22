@@ -112,6 +112,7 @@ if __name__ == "__main__":
         identity["recheck_runtime"] = copy_simulator(simulator, args.entry)
         identity["entry"] = args.entry
         identity["search_stamps"] = True
+        os.environ["SENTRY_ROUTE_STUDY_PYTHON"] = "1"
     os.environ.update(NAVIGATION_PREFIX=str(prefix), SENTRY_TUNNEL_RECORDING=str(out))
     record(
         argparse.Namespace(

@@ -129,6 +129,10 @@ def check_dependencies(prefix, phase, world, rviz=False, route=None):
             executor = Path(get_package_prefix("navi2")) / "lib/navi2/nav_executor"
             resources.append(executor)
             binaries.append(executor)
+        if phase == "full":
+            coordinator = Path(sys.argv[0]).resolve().with_name("sentry-tunnel-navigation")
+            resources.append(coordinator)
+            binaries.append(coordinator)
         for path in resources:
             if not path.is_file():
                 raise RuntimeError(f"Required navigation resource is missing: {path}")
@@ -137,9 +141,8 @@ def check_dependencies(prefix, phase, world, rviz=False, route=None):
             if route is not None:
                 apply_rmuc_route(nav, route)
                 route_dir = Path(sys.argv[0]).resolve().parents[1] / "lib/rmuc-route"
-                runtime = config_dir.parent / "sentry_sim_runtime/tunnel_navigation_time.py"
                 base = Path(get_package_prefix("minco_planner")) / "lib/libminco_planner.so"
-                if not runtime.is_file() or not (route_dir / "base.sha256").is_file():
+                if not (route_dir / "base.sha256").is_file():
                     raise RuntimeError("Missing tunnel-time-v1. Rebuild with navigation sources.")
                 if hashlib.sha256(base.read_bytes()).hexdigest() != (route_dir / "base.sha256").read_text().strip():
                     raise RuntimeError("Navigation planner changed. Rebuild tunnel-time-v1 with ./build.bash")

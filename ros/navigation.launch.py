@@ -56,6 +56,14 @@ def stop_on_unexpected_exit(reason):
     return on_exit
 
 
+def installed_executable(name):
+    launch = Path(__file__).resolve()
+    installed = launch.parents[3] / "libexec" / name
+    if installed.is_file():
+        return str(installed)
+    return str(launch.parents[1] / "dist/sentry/libexec" / name)
+
+
 def build(output, phase, world, templates, gamepad=False):
     contract = yaml.safe_load((output / "sensor-contract.yaml").read_text())
     assets = Path(contract["reference_urdf"]).parent.parent
@@ -278,18 +286,20 @@ def build(output, phase, world, templates, gamepad=False):
                 tunnel_parameters[f"tunnels.{name}.heading_offsets"] = tunnel.get(
                     "heading_offsets", [0.0, 0.0]
                 )
-            actions += [
-                Node(
-                    executable=sys.executable,
-                    arguments=[
-                        str(Path(__file__).with_name("mujoco_tunnel_navigation.py")),
-                        *(["--tunnel-time"] if "rmuc_route_dir" in templates else []),
-                    ],
-                    parameters=[tunnel_parameters],
-                    remappings=[(PUBLIC_NAVIGATION_ACTION, HANDOVER_NAVIGATION_ACTION)] if gamepad else [],
-                    output="screen",
-                ),
-            ]
+            tunnel_executable = installed_executable("sentry-tunnel-navigation")
+            tunnel_arguments = []
+            if os.environ.get("SENTRY_ROUTE_STUDY_PYTHON") == "1":
+                tunnel_executable = sys.executable
+                tunnel_arguments = [str(Path(__file__).with_name("mujoco_tunnel_navigation.py"))]
+            else:
+                tunnel_parameters["tunnel_time"] = "rmuc_route_dir" in templates
+            actions.append(Node(
+                executable=tunnel_executable,
+                arguments=tunnel_arguments,
+                parameters=[tunnel_parameters],
+                remappings=[(PUBLIC_NAVIGATION_ACTION, HANDOVER_NAVIGATION_ACTION)] if gamepad else [],
+                output="screen",
+            ))
         if gamepad:
             if phase != "full":
                 navigation = GroupAction([
@@ -328,18 +338,11 @@ def build(output, phase, world, templates, gamepad=False):
             ),
             navigation,
         ]
-    container_executable = (
-        Path(__file__).resolve().parents[3] / "libexec/simulation_container"
-    )
-    if not container_executable.is_file():
-        container_executable = (
-            Path(__file__).resolve().parents[1] / "dist/sentry/libexec/simulation_container"
-        )
     container = ComposableNodeContainer(
         name="livox_pointlio_container",
         namespace="",
         package=None,
-        executable=str(container_executable),
+        executable=installed_executable("simulation_container"),
         output="screen",
         arguments=["--ros-args", "--params-file", str(parameters)],
         composable_node_descriptions=[lio],
