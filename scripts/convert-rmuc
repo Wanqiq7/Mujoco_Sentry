@@ -10,6 +10,7 @@ import subprocess
 import yaml
 
 import numpy as np
+from rmuc_pcd import generate
 
 V1_STL_SHA256 = "732759272e28f327196da78c0068600f9e8364185f8d68a3b9c719cc859988d5"
 
@@ -115,7 +116,7 @@ if bundle:
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             parser.error(f"RMUC 2026 v1 input mismatch: {name}")
     source = share / "rmuc_2026.stl"
-    inputs = {name: share / name for name in identities if name != source.name}
+    inputs = {name: share / name for name in identities if name not in (source.name, "map.pcd")}
 else:
     if not source.is_file():
         parser.error(f"missing source: {source}")
@@ -127,7 +128,6 @@ else:
     inputs = {
         "map.yaml": share / "maps/rmuc_2026.yaml",
         "rmuc_2026.pgm": share / "maps/rmuc_2026.pgm",
-        "map.pcd": share / "resource/maps/pcd/rmuc_2026.pcd",
         "world.yaml": share / "config/worlds.yaml",
     }
 for path in inputs.values():
@@ -203,6 +203,7 @@ provenance = {
     "license": "Upstream sentry_simulation README does not specify an asset license; no additional rights asserted.",
     "map_resources": {},
 }
+provenance["map_resources"]["map.pcd"] = generate(destination)
 for name, path in inputs.items():
     provenance["map_resources"][name] = {
         "source": str(path),

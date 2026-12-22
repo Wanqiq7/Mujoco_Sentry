@@ -49,6 +49,8 @@ def check(converter, bundle, assets):
         installed = json.loads((assets / "SOURCE").read_text())
         if rebuilt["collision_mesh"] != installed["collision_mesh"]:
             raise AssertionError("collision mesh provenance")
+        if rebuilt["map_resources"]["map.pcd"] != installed["map_resources"]["map.pcd"]:
+            raise AssertionError("optical point cloud provenance")
         manifest = source / "manifest.yaml"
         original = manifest.read_bytes()
         manifest.write_text(yaml.safe_dump(dict(yaml.safe_load(original), units="mm")))

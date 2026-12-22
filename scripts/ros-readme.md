@@ -298,7 +298,11 @@ the required dependencies explicitly, then retry with a fresh output directory.
 
 `sentry-convert-rmuc SOURCE_STL DESTINATION --simulation-share SOURCE_PACKAGE`
 recreates both meshes, the map, PCD and world metadata from read-only resources.
-Rendering and LiDAR use the complete `rmuc_2026.obj`. Only the rigid flex uses
+Rendering, LiDAR and GICP use the complete `rmuc_2026.obj`. The converter samples
+1,000,093 points by triangle area with a fixed PCG64 seed and writes binary XYZ
+PCD. The original v1 PCD is checked for bundle identity only. To regenerate from
+a checkout, run `python3 scripts/rmuc_pcd.py assets/worlds/rmuc-2026` before
+`./build.bash`. The build checks both hashes against `SOURCE`. Only the rigid flex uses
 `rmuc_2026_collision.obj`. For the surveyed v1 STL, this surface omits the
 ground markings across the field, including striping, arrows, lettering,
 platform graphics and both floating ramp symbols. The converter checks the

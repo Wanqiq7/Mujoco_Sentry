@@ -175,6 +175,14 @@ install(FILES scripts/deployment.md DESTINATION . RENAME DEPLOYMENT.md)
 install(TARGETS sentry-sim sentry-firmware RUNTIME DESTINATION libexec)
 install(TARGETS sentry-launch RUNTIME DESTINATION bin)
 install(PROGRAMS scripts/sentry-standalone DESTINATION libexec)
+install(FILES scripts/rmuc_pcd.py DESTINATION bin)
+set(rmuc_dir "${PROJECT_SOURCE_DIR}/assets/worlds/rmuc-2026")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rmuc-map.checked"
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/rmuc_pcd.py" --check "${rmuc_dir}"
+  COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/rmuc-map.checked"
+  DEPENDS scripts/rmuc_pcd.py "${rmuc_dir}/SOURCE" "${rmuc_dir}/map.pcd" "${rmuc_dir}/rmuc_2026.obj"
+  VERBATIM)
+add_custom_target(check-rmuc-map ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rmuc-map.checked")
 install(PROGRAMS scripts/convert-rmuc DESTINATION bin RENAME sentry-convert-rmuc)
 install(DIRECTORY assets/cad assets/lidar assets/worlds DESTINATION share/sentry/assets
   PATTERN "__pycache__" EXCLUDE)

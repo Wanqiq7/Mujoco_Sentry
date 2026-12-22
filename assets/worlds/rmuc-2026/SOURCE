@@ -115,8 +115,12 @@
       "sha256": "fe742f7f5818ba64fb58afdcc890b81fbfd8afcdf128aab42f5f1ed7fe7140f7"
     },
     "map.pcd": {
-      "source": "rmuc_2026.pcd",
-      "sha256": "1cc9e730ff0498cb79b1a9e44e8cfcde81c4fb9148a4a672cb5699ae08cd0c77"
+      "source": "rmuc_2026.obj",
+      "source_sha256": "600db1597ad74a4ab2808bd6f8358850a10f5e4a5530c580abdaf526bb0da1f5",
+      "sha256": "a2136755957f2df949453f019ca7047562b43a6b15c30eb73c85609f464c907f",
+      "sampling": "triangle area, uniform barycentric, PCG64",
+      "seed": 2026,
+      "points": 1000093
     },
     "world.yaml": {
       "source": "worlds.yaml",

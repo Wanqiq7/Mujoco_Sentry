@@ -151,7 +151,7 @@ Use a fresh shell, an unused nonzero `ROS_DOMAIN_ID`, `ROS_AUTOMATIC_DISCOVERY_R
 
 ## Standalone course rebuild
 
-The **private** RMUC v1 input directory contains `rmuc_2026.stl` (already in metres), `map.yaml`, `rmuc_2026.pgm`, `map.pcd`, and the selected MuJoCo `world.yaml`, not the legacy multi-world registry. `manifest.yaml` must specify `format: rmuc-2026-v1`, `units: metres` and `revision` identifying the source and local overrides. Keep the license and original conversion notes with the bundle; the STL has no inferred redistribution rights. Do not commit the bundle. Its file identities are checked against the surveyed set before conversion. The installed converter accepts the directory directly and refuses an existing destination.
+The **private** RMUC v1 input directory contains `rmuc_2026.stl` (already in metres), `map.yaml`, `rmuc_2026.pgm`, `map.pcd`, and the selected MuJoCo `world.yaml`, not the legacy multi-world registry. `manifest.yaml` must specify `format: rmuc-2026-v1`, `units: metres` and `revision` identifying the source and local overrides. Keep the license and original conversion notes with the bundle; the STL has no inferred redistribution rights. Do not commit the bundle. Its file identities are checked against the surveyed set before conversion. The input PCD is verified for bundle identity. The installed PCD is generated from the optical OBJ, with its source and output hashes recorded in `SOURCE`. The installed converter accepts the directory directly and refuses an existing destination.
 
 ```bash
 dist/sentry/bin/sentry-convert-rmuc "$PRIVATE_BUNDLE" "$out/rebuilt"
