@@ -57,6 +57,13 @@ def navigation_templates(args, arguments, simulation):
                 model_dir = args.output / value
         worlds = (model_dir.parent if model_dir else assets) / "worlds"
         if args.world == "rmuc-2026":
+            # The stock RMUC mission starts on the left. A custom start has
+            # no implied side. Never pass spawn coordinates to localization.
+            custom = "spawn-x" in (yaml.safe_load(simulation) or {}) or any(
+                key in arguments for key in ("--spawn-x", "--assets", "--model-dir")
+            )
+            if args.phase in ("navigation", "full") and not custom:
+                templates["rmuc_start_side"] = "left"
             resource = worlds / args.world
             paths.append(resource / "map.yaml")
             if args.phase == "full":
@@ -79,6 +86,13 @@ def navigation_templates(args, arguments, simulation):
         nav = executor_parameters(profile, paths[1])
         if args.route_dir:
             apply_rmuc_route(nav, args.rmuc_navigation)
+            if "registration" in args.rmuc_navigation:
+                gicp = yaml.safe_load(templates["gicp_sim.yaml"])
+                registration = gicp["gicp_relocalization_node"]["ros__parameters"]["registration"]
+                for key, value in args.rmuc_navigation["registration"].items():
+                    registration[key] = value if key == "plane_knn" else float(value)
+                templates["gicp_sim.yaml"] = yaml.safe_dump(gicp)
+                print("RMUC GICP registration:", args.rmuc_navigation["registration"], flush=True)
             templates["sentry1.yaml"] = yaml.safe_dump(profile)
             templates["rmuc_route_dir"] = str(args.route_dir)
     if args.world == "slalom" and args.phase == "navigation":

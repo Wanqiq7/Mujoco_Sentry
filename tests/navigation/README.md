@@ -223,3 +223,32 @@ handoff can still reflect an earlier command. The fault probe uses synthetic
 feedback with real physics. The SDL probe uses a scripted executor. Both
 report failed checks separately from normal navigation. To replay a captured
 localization input, run tunnel_recheck_solver.py with the recheck directory.
+
+### RMUC 2026 stationary patrol startup
+
+The standard RMUC navigation and full mission declares the left half before launch.
+Set `SENTRY_RMUC_START_SIDE=right` for a right-side start or `all` for an unrestricted
+search. Overriding spawn X, assets or the model directory removes the implicit left
+prior. No coordinates are passed to GICP. The region only constrains cold start.
+
+Run the following command without a goal and leave the robot stationary for at
+least 20 simulation seconds. Close the simulator and check the printed run directory.
+
+```bash
+./run.bash --scene rmuc-2026 --phase full --gui --rviz --lidar-backend warp --no-gamepad
+python3 tests/navigation/check_patrol_start.py output/navigation-<run-id>
+```
+
+The check uses the default left half. It measures joint excursion from the 4 s
+localization warm-up boundary, verifies patrol resumed and checks the GICP
+map-to-camera_init corrections. It reports peak deviation from first fix
+separately from changes in the mean over complete four-second patrol turns.
+The regression limits are 10 cm and 1° peak, and 5 cm between turn means.
+
+For RMUC 2026 full runs with experiments enabled, the optional
+`rmuc-navigation.registration` block in `config/experiment.yaml` sets the
+target and source voxel sizes to 0.05 m and 0.15 m and fits planes with 10
+neighbors. Check the generated `gicp.yaml` for the effective values. Omitting
+the block or disabling experiments preserves the 0.10 m target baseline.
+Keep the eigenvalue ratio threshold at 0.18 for this comparison. Tightening
+it globally also changes coarse matching and can break cold start.

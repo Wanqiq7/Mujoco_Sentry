@@ -30,8 +30,17 @@ def apply_rmuc_route(nav, route):
         return type(value) in (float, int) and math.isfinite(value)
 
     fields = {"profile", "resolution", "cruise_mps", "passages", "cost_scaling_factor"}
-    if not isinstance(route, dict) or set(route) != fields or route["profile"] != "tunnel-time-v1":
+    if not isinstance(route, dict) or set(route) - {"registration"} != fields or route["profile"] != "tunnel-time-v1":
         raise RuntimeError(f"Expected tunnel-time-v1 with fields {sorted(fields)}")
+    if "registration" in route:
+        registration = route["registration"]
+        voxels = ("target_voxel_resolution", "source_voxel_resolution")
+        if not isinstance(registration, dict) or set(registration) != {*voxels, "plane_knn"}:
+            raise RuntimeError("Expected both voxel resolutions and plane_knn in rmuc-navigation.registration")
+        if any(not number(registration[k]) or registration[k] <= 0 for k in voxels):
+            raise RuntimeError("Expected positive finite voxel resolutions")
+        if type(registration["plane_knn"]) is not int or registration["plane_knn"] < 4:
+            raise RuntimeError("Expected integer plane_knn >= 4")
     if route["resolution"] != 0.05:
         raise RuntimeError("tunnel-time-v1 requires 0.05 m ROGMap cells")
     for field in ("cost_scaling_factor", "cruise_mps"):

@@ -121,6 +121,11 @@ if(SENTRY_WITH_ROS)
     RENAME sentry_rviz_plugins)
   install(FILES native/rviz/plugin_index DESTINATION share/ament_index/resource_index/rviz_common__pluginlib__plugin
     RENAME sentry_rviz_plugins)
+  add_executable(sentry-patrol-start-check tests/patrol_start_test.cpp)
+  target_include_directories(sentry-patrol-start-check PRIVATE native/ros)
+  ament_target_dependencies(sentry-patrol-start-check PUBLIC geometry_msgs)
+  add_test(NAME patrol-start COMMAND sentry-patrol-start-check)
+
   add_executable(sentry-ros
     native/ros/ros_main.cpp
     native/ros/ros_sensors.cpp

@@ -213,6 +213,9 @@ def run_epoch(args, simulation_args, output, control, inputs, view):
             f"ROS executable is missing: {binary}. Rebuild with ./build.bash first."
         )
     defaults = ["--scene", args.world]
+    gamepad = any(flag in simulation_args for flag in ("--gamepad", "--ros-handover"))
+    if args.phase in ("navigation", "full") and not gamepad:
+        defaults.append("--wait-for-localization")
     # Keep application defaults ahead of an optional trailing --ros-args block.
     options = [
         *([] if args.gui else ["--headless"]),
@@ -280,7 +283,7 @@ def run_epoch(args, simulation_args, output, control, inputs, view):
             try:
                 stack = start_stack(
                     output, args.phase, args.world, child, inputs.navigation,
-                    any(flag in simulation_args for flag in ("--gamepad", "--ros-handover")),
+                    gamepad,
                 )
             except RuntimeError:
                 if control["stop"]:

@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <iostream>
@@ -15,12 +16,13 @@
 #include <string_view>
 #include <thread>
 
-#include "app.hpp"
 #include "../app/playback.hpp"
+#include "app.hpp"
 #include "model.hpp"
-#include "sdl_gamepad.hpp"
+#include "patrol_start.hpp"
 #include "ros_sensors.hpp"
 #include "ros_view.hpp"
+#include "sdl_gamepad.hpp"
 
 namespace {
 builtin_interfaces::msg::Time stamp(double time) {
@@ -60,6 +62,31 @@ int main(int argc, char** argv) try {
   if (options.desktop_gamepad) pad.emplace();
   int64_t authority_since = 0;
   double simulation_time = 0.;
+  sentry::PatrolStart patrol;
+  bool waiting =
+      options.wait_for_localization && !options.desktop_gamepad && options.config.lidar_enabled;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_input;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr fix_input;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_input;
+  if (waiting) {
+    sim.freeze_patrol(true);
+    RCLCPP_INFO(node->get_logger(), "Waiting for stationary Point-LIO and trusted GICP");
+    state_input = node->create_subscription<std_msgs::msg::String>(
+        "/gicp_relocalization_node/localization_state", rclcpp::QoS(1).transient_local(),
+        [&](const std_msgs::msg::String& msg) { patrol.state(msg.data); });
+    fix_input = node->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+        "/gicp_relocalization_node/localization_pose", 10,
+        [&](const geometry_msgs::msg::PoseWithCovarianceStamped& msg) {
+          patrol.fix(nanoseconds(msg.header.stamp) * 1e-9);
+        });
+    odom_input = node->create_subscription<nav_msgs::msg::Odometry>(
+        "/aft_mapped_to_init", rclcpp::SensorDataQoS(), [&](const nav_msgs::msg::Odometry& msg) {
+          const double time = nanoseconds(msg.header.stamp) * 1e-9;
+          if (std::abs(simulation_time - time) < 0.2 && patrol.odometry(time, msg.pose.pose))
+            waiting = false;
+        });
+  }
+  bool warned = false;
   auto last_authority = SteadyClock::time_point::min();
   std::string navigation_status = "WAITING FOR NAVIGATION SERVER";
   const auto remote_output = node->create_publisher<std_msgs::msg::Bool>(
@@ -144,6 +171,16 @@ int main(int argc, char** argv) try {
   for (int64_t tick = 0; rclcpp::ok() && tick < sentry::simulation_steps(options.duration);) {
     std::optional<sentry::RemoteInput> input;
     rclcpp::spin_some(node);
+    if (odom_input && !waiting) {
+      sim.freeze_patrol(false);
+      RCLCPP_INFO(node->get_logger(), "SC=UP localization ready at %.3f s", simulation_time);
+      odom_input.reset();
+      state_input.reset();
+      fix_input.reset();
+    } else if (waiting && !warned && simulation_time >= 30) {
+      warned = true;
+      RCLCPP_WARN(node->get_logger(), "Localization not stable after 30 s, keeping SC=MIDDLE");
+    }
     if (view && !view->update(reset)) break;
     if (reset || finish) break;
     if (pad) {

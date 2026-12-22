@@ -71,3 +71,15 @@ class TunnelTimeTest(unittest.TestCase):
             with self.subTest(delta=delta), self.assertRaises(RuntimeError):
                 apply_rmuc_route(self.nav, {**self.route, **delta})
             self.assertEqual(self.nav, original)
+
+    def test_optional_registration_is_isolated_and_strict(self):
+        registration = dict(target_voxel_resolution=0.05, source_voxel_resolution=0.15, plane_knn=10)
+        original = deepcopy(self.nav)
+        for delta in ({"plane_knn": 3}, {"plane_knn": 5.5}, {"target_voxel_resolution": False},
+                      {"source_voxel_resolution": float("nan")}, {"max_rmse": 0.3}):
+            with self.subTest(delta=delta), self.assertRaises(RuntimeError):
+                apply_rmuc_route(self.nav, {**self.route, "registration": {**registration, **delta}})
+            self.assertEqual(self.nav, original)
+        apply_rmuc_route(self.nav, {**self.route, "registration": registration})
+        apply_rmuc_route(original, self.route)
+        self.assertEqual(self.nav, original)

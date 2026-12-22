@@ -106,9 +106,10 @@ def build(output, phase, world, templates, gamepad=False):
             # Let the first scans cover several directions before accepting a
             # global match in compact courses with repeated wall geometry.
             gicp["recovery"].update(source_min_frames=4, source_max_frames=6, init_confirm_windows=3)
-        if world == "rmuc-2026" and os.environ.get("SENTRY_RMUC_START_SIDE") == "left":
+        side = os.environ.get("SENTRY_RMUC_START_SIDE", templates.get("rmuc_start_side"))
+        if world == "rmuc-2026" and side == "left":
             gicp["recovery"]["cold_start_region_bounds"] = [0.0, 14.6, -1.0, 16.0]
-        if world == "rmuc-2026" and os.environ.get("SENTRY_RMUC_START_SIDE") == "right":
+        elif world == "rmuc-2026" and side == "right":
             gicp["recovery"]["cold_start_region_bounds"] = [14.6, 29.2, -1.0, 16.0]
         gicp["results"] = {"enable": True, "path": str(output / "gicp-results.csv")}
         parameters = output / "gicp.yaml"

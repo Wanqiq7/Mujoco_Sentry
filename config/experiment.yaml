@@ -3,6 +3,10 @@
 # 继承原碰撞边界和障碍保持时间；不支持覆盖正式固件参数。
 rmuc-navigation:
   profile: tunnel-time-v1
+  registration:
+    target_voxel_resolution: 0.05  # 同源地图，米
+    source_voxel_resolution: 0.15  # 实时点云，米
+    plane_knn: 10
   cost_scaling_factor: 6.0
   resolution: 0.05            # ROGMap 栅格及膨胀栅格，米
   cruise_mps: 1.5            # 规划估时，不改变限速

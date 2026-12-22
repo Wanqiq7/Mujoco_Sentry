@@ -87,6 +87,7 @@ struct Session::Impl {
   uint32_t tasks = 0;
   std::array<int, 4> joints{}, actuators{}, bodies{}, dofs{};
   std::optional<RemoteInput> remote;
+  bool hold_patrol = false;
   std::array<double, 3> velocity{};
   std::optional<std::array<double, 4>> posture_target;
   bool world_command = false, navigation_pending = false, navigation_valid = false,
@@ -181,6 +182,18 @@ struct Session::Impl {
   void step(bool reuse) {
     const bool prepared = reuse && reusable_forward();
     forward_prepared = false;
+    // AUTOPATROL holds the current attitude while unfolding. COMMON entered
+    // too early captures the tilted pitch IMU heading and slews the big yaw.
+    if (hold_patrol && !remote_active && remote &&
+        remote->switch_c == RemoteInput::SwitchPosition::Up) {
+      // Detect the upward stroke, not the initial raised pose. If the linkage
+      // stalls, force COMMON before the ROS localization warm-up ends.
+      if ((*sensor("enc_fold_pos") <= -0.50 && *sensor("enc_fold_vel") < -1.0) ||
+          data->time >= 2.0) {
+        remote->switch_c = RemoteInput::SwitchPosition::Middle;
+        std::cout << "[receiver] SC=MIDDLE holding for localization at " << data->time << " s\n";
+      }
+    }
     auto input = plant->sense(ticks, remote);
     const auto time = ticks * 1000;
     if (navigation_pending && ticks % 20 == 0) {
@@ -304,7 +317,11 @@ void Session::posture(double big, double small, double fold, double pitch) {
   impl_->posture_target = std::array{big, small, fold, pitch};
 }
 void Session::clear_posture() { impl_->posture_target.reset(); }
-void Session::freeze_patrol(bool) {}  // The formal application selects its own gimbal mode.
+void Session::freeze_patrol(bool enabled) {
+  if (impl_->remote_active || !impl_->remote) return;
+  impl_->hold_patrol = enabled;
+  if (!enabled) impl_->remote->switch_c = RemoteInput::SwitchPosition::Up;
+}
 void Session::pitch_limit(bool) {
   throw std::runtime_error("Pitch protection belongs to firmware");
 }

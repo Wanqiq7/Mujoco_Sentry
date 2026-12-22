@@ -113,6 +113,7 @@ ci/
 !/tests/gamepad_control_test.cpp
 !/tests/gimbal_control_test.py
 !/tests/sensor_step_test.cpp
+!/tests/patrol_start_test.cpp
 !/tests/wheel_contact_test.cpp
 !/tests/sensor_timing_test.py
 !/tests/navigation/

@@ -14,6 +14,7 @@ struct Options {
   double duration = 4.5, move_duration = 8, slope_angle = 0;
   int fps = 30, viewer_fps = 60, width = 1440, height = 900;
   bool desktop_gamepad = false;
+  bool wait_for_localization = false;
   bool benchmark = false, duration_set = false, resuming = false;
   bool headless = false, generate_only = false, rebuild = false, full_mesh = false,
        follow_camera = true, check = false;

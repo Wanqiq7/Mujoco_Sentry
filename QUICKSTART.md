@@ -8,7 +8,7 @@
 
 首次检出后，先运行恢复脚本。仿真仓使用 SHA-256，固件仓使用 SHA-1，因此用 `firmware.revision` 固定固件提交。脚本会恢复该提交、LibXR 和锁定的第三方模块。已有固件版本不符时脚本会停止，保留原目录。日常修改固件后直接运行构建命令。
 
-本次验证使用导航 `Wanqiq7/Pldx_ws@b720d03c` 及其通信桥子模块 `GUET-PLDX/ROS2_LIBXR@74bd317`。先按导航仓说明初始化子模块并完成构建。如果导航工作区位于自定义目录，请将 `NAVIGATION_ROOT` 指向其根目录，将 `NAVIGATION_PREFIX` 指向该目录下的 `install/`。
+本次验证使用导航 `Wanqiq7/Pldx_ws@da117b98` 及其通信桥子模块 `GUET-PLDX/ROS2_LIBXR@74bd317`。先按导航仓说明初始化子模块并完成构建。如果导航工作区位于自定义目录，请将 `NAVIGATION_ROOT` 指向其根目录，将 `NAVIGATION_PREFIX` 指向该目录下的 `install/`。
 
 ```sh
 ./scripts/restore-firmware.bash

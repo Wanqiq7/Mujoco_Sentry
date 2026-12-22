@@ -218,6 +218,8 @@ Options options(int argc, char** argv, bool use_firmware_control) {
       o.headless = true;
     else if (key == "gamepad" || key == "ros-handover")
       o.desktop_gamepad = true;
+    else if (key == "wait-for-localization")
+      o.wait_for_localization = true;
     else if (key == "generate-only")
       o.generate_only = true;
     else if (key == "rebuild-xml")
