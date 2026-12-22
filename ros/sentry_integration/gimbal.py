@@ -87,15 +87,16 @@ class DirectFoldSequence(FoldSequence):
         if self.target != "folded":
             return super().update(stamp, positions)
         if self.stages is None:
-            self.stages = [("folded", 0.0, 0.0, self.folded_yaw)]
+            self.stages = [("folded", -0.05, 0.05, self.folded_yaw)]
             self.index, self.stable_since = 0, None
-        desired = {name: 0.0 for name in ACTIVE}
-        desired[BIG_YAW] = self.folded_yaw
+        _, main_target, pitch_target, yaw_target = self.stages[0]
+        desired = dict(zip((*ACTIVE, BIG_YAW), (main_target, main_target, main_target,
+                                               pitch_target, yaw_target)))
         errors = {name: abs(positions[name] - target) for name, target in desired.items()}
-        # Qualify on measured angles, independent of mimic-joint vibration.
-        # Ramp pitch compensation can move joint5 after qualification. Keep
-        # monitoring a wider travel band rather than latching ready forever.
-        main, pitch, yaw = (errors[n] for n in ("yaw_joint2", "yaw_joint5", BIG_YAW))
+        errors[BIG_YAW] = abs(math.remainder(positions[BIG_YAW] - yaw_target, math.tau))
+        main = errors["yaw_joint4"]
+        pitch = abs(positions["yaw_joint4"] + positions["yaw_joint5"])
+        yaw = max(errors[BIG_YAW], abs(positions["yaw_joint1"]))
         readiness_error = max(main, pitch, yaw)
         if self.ready:
             if main > .06 or pitch > .21 or yaw > .10:
@@ -166,7 +167,8 @@ class Gimbal(Node):
     def feedback(self, message):
         values = dict(zip(message.name, message.position))
         stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
-        if not all(name in values and math.isfinite(values[name]) for name in (*ACTIVE, BIG_YAW)):
+        if not all(name in values and math.isfinite(values[name])
+                   for name in (*ACTIVE, BIG_YAW, "yaw_joint1")):
             return
         if self.previous is not None and stamp < self.previous:
             # A full simulator reset recreates this node. Ignore an older
@@ -200,7 +202,9 @@ class Gimbal(Node):
         targets.position = [
             float(command[BIG_YAW]),
             0.0,
-            float(command["yaw_joint2"]),
+            # The full session forwards the endpoint request immediately.
+            # The firmware coordinates alignment and ramps the fold motor.
+            float(desired["yaw_joint2"]),
             float(command["yaw_joint5"]),
         ]
         self.targets.publish(targets)

@@ -340,16 +340,69 @@ void build_model(const fs::path& assets, const fs::path& cad, const fs::path& ou
       collision->SetAttribute("conaffinity", 2);
       body->InsertEndChild(collision);
     }
-    // Guard against non-adjacent self-collision between the tilted MID360 and small gimbal.
     auto* contact = scene.RootElement()->FirstChildElement("contact");
     if (!contact) {
       contact = scene.NewElement("contact");
       scene.RootElement()->InsertEndChild(contact);
     }
-    auto* pair = scene.NewElement("pair");
-    pair->SetAttribute("geom1", "small_pitch_world_collision");
-    pair->SetAttribute("geom2", "MID360_world_collision");
-    contact->InsertEndChild(pair);
+    const auto pair = [&](const char* first, const char* second) {
+      auto* element = scene.NewElement("pair");
+      element->SetAttribute("geom1", first);
+      element->SetAttribute("geom2", second);
+      contact->InsertEndChild(element);
+      return element;
+    };
+    pair("small_pitch_world_collision", "MID360_world_collision");
+
+    const auto contact_geom = [&](const char* body_name, const char* name, const char* type) {
+      auto* geom = scene.NewElement("geom");
+      geom->SetAttribute("name", name);
+      geom->SetAttribute("type", type);
+      geom->SetAttribute("group", 3);
+      geom->SetAttribute("contype", 0);
+      geom->SetAttribute("conaffinity", 0);
+      named(worldbody, "body", body_name)->InsertEndChild(geom);
+      return geom;
+    };
+
+    // CAD patches on the chassis front crossmember and yaw base front plate.
+    // The explicit pairs preserve the open space between these surfaces.
+    const auto patch = [&](const char* body_name, const char* name, const char* pos,
+                           const char* size) {
+      auto* box = contact_geom(body_name, name, "box");
+      box->SetAttribute("pos", pos);
+      box->SetAttribute("size", size);
+    };
+    patch("360_base", "chassis_front_crossmember", ".186 0 .117", ".013 .046 .0025");
+    patch("yaw_base", "yaw_base_front_plate", ".135 .010 .044", ".010 .015 .003");
+    pair("small_pitch_world_collision", "chassis_front_crossmember");
+    pair("yaw_link4_world_collision", "chassis_front_crossmember");
+    pair("small_pitch_world_collision", "yaw_base_front_plate");
+
+    // Vertices clipped along chassis CAD triangle edges, in 360_base local meters.
+    // The separate crossmember end and corner facets preserve the intervening gap.
+    const auto link4_patch = [&](const char* name, const char* vertices) {
+      auto* mesh = scene.NewElement("mesh");
+      mesh->SetAttribute("name", name);
+      mesh->SetAttribute("vertex", vertices);
+      root->InsertEndChild(mesh);
+      contact_geom("360_base", name, "mesh")->SetAttribute("mesh", name);
+      auto* surface = pair("yaw_link4_world_collision", name);
+      // Allow for the contact solver's finite compression.
+      surface->SetAttribute("margin", "0.0008");
+      surface->SetAttribute("condim", 1);
+      surface->SetAttribute("solref", "0.006 1");
+      surface->SetAttribute("solimp", "0.90 0.98 0.001");
+    };
+    link4_patch("chassis_front_crossmember_end",
+                "0.1717776 -0.0477005 0.1200303  0.1842384 -0.0596677 0.1195107 "
+                "0.1839568 -0.0565995 0.1188778  0.1713201 -0.0485549 0.1159208");
+    link4_patch("chassis_front_corner_chamfer",
+                "0.1715533 -0.1008350 0.1214840  0.1754371 -0.0976581 0.1173122 "
+                "0.1730067 -0.1046803 0.1193447  0.1724380 -0.1001651 0.1161770");
+    link4_patch("chassis_front_corner_side",
+                "0.1715533 -0.1008350 0.1214840  0.1688610 -0.1045677 0.1187711 "
+                "0.1725917 -0.1036238 0.1242185  0.1724380 -0.1001651 0.1161770");
   }
   // Optional RMUC traffic adds a lidar-visible obstacle, never a second navigation stack.
   if (const char* traffic = std::getenv("SENTRY_RMUC_TRAFFIC")) {

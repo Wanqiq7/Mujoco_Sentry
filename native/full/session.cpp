@@ -89,7 +89,7 @@ struct Session::Impl {
   std::optional<RemoteInput> remote;
   bool hold_patrol = false;
   std::array<double, 3> velocity{};
-  std::optional<std::array<double, 4>> posture_target;
+  std::optional<bool> fold_request;
   bool world_command = false, navigation_pending = false, navigation_valid = false,
        remote_active = false;
   Motion motion = Motion::Navigation;
@@ -202,11 +202,8 @@ struct Session::Impl {
       navigation_pending = false;
     }
     if (ticks % 20 == 0) {
-      // CAD fold=-1.6 is raised (TOP); fold=0 is lowered (BOTTOM).
-      bool folded = posture_target ? (*posture_target)[2] > -.5 : (remote && remote->folded);
+      const bool folded = fold_request.value_or(remote && remote->folded);
       full::behavior_packet(input.uart[3], time, folded, motion == Motion::Rotor);
-      // A CAD posture request describes linkage deployment, not a detected
-      // target. Leave the vision UART silent; firmware owns aiming and modes.
     }
     if (config.referee && ticks % 100 == 0)
       full::referee_packet(input.uart[1], static_cast<uint8_t>(ticks / 100),
@@ -267,7 +264,7 @@ void Session::reset() {
   p.velocity = {};
   p.navigation_pending = false;
   p.navigation_valid = false;
-  p.posture_target.reset();
+  p.fold_request.reset();
   p.motion = Motion::Navigation;
   p.remote.reset();
   p.remote_active = p.config.remote_control;
@@ -314,9 +311,11 @@ void Session::clear_navigation_command() {
 void Session::posture(double big, double small, double fold, double pitch) {
   for (double x : {big, small, fold, pitch})
     if (!std::isfinite(x)) throw std::runtime_error("Invalid posture");
-  impl_->posture_target = std::array{big, small, fold, pitch};
+  // CAD requests distinguish raised (-1.6) and lowered (near zero).
+  // The firmware owns the other axes and the transition between endpoints.
+  impl_->fold_request = fold > -.5;
 }
-void Session::clear_posture() { impl_->posture_target.reset(); }
+void Session::clear_posture() { impl_->fold_request.reset(); }
 void Session::freeze_patrol(bool enabled) {
   if (impl_->remote_active || !impl_->remote) return;
   impl_->hold_patrol = enabled;
