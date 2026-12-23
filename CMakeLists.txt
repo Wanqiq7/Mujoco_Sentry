@@ -31,8 +31,40 @@ add_library(sentry_session
   native/full/session.cpp
   native/simulation/omni_contact.cpp
   native/simulation/lidar.cpp
-  native/simulation/lidar_warp.cpp
   native/simulation/static_scene.cpp)
+option(SENTRY_MID360_GPU "Build the native MID360 Warp backend" ON)
+set(MID360_PYTHON "$ENV{HOME}/.local/opt/mujoco-lidar-venv/bin/python" CACHE FILEPATH "Warp AOT build interpreter")
+if(SENTRY_MID360_GPU)
+  execute_process(COMMAND "${MID360_PYTHON}" -c
+    "from importlib.metadata import distribution; w = distribution('warp-lang'); assert w.version == '1.20.0'; print(w.locate_file('warp'))"
+    OUTPUT_VARIABLE warp_root OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE warp_status)
+  if(NOT warp_status EQUAL 0 OR NOT EXISTS "${warp_root}/bin/warp.so")
+    message(FATAL_ERROR "Set MID360_PYTHON to the Warp 1.20.0 build interpreter or use -DSENTRY_MID360_GPU=OFF")
+  endif()
+  find_package(ZLIB REQUIRED)
+  set(aot_dir "${PROJECT_BINARY_DIR}/mid360-aot")
+  set(aot_files "${aot_dir}/lidar.cubin" "${aot_dir}/directions.bin" "${aot_dir}/manifest.json")
+  add_custom_command(OUTPUT ${aot_files}
+    COMMAND "${MID360_PYTHON}" -B "${PROJECT_SOURCE_DIR}/tools/mid360/build.py" "${aot_dir}"
+    DEPENDS tools/mid360/build.py tools/mid360/kernels.py assets/lidar/mid360.npy "${warp_root}/bin/warp.so"
+    VERBATIM)
+  add_library(mid360_gpu MODULE native/simulation/lidar_warp_native.cpp ${aot_files})
+  target_include_directories(mid360_gpu SYSTEM PRIVATE "${warp_root}/native")
+  target_link_directories(mid360_gpu PRIVATE "${warp_root}/bin")
+  target_link_libraries(mid360_gpu PRIVATE mujoco_sdk ZLIB::ZLIB -l:warp.so)
+  set_target_properties(mid360_gpu PROPERTIES INSTALL_RPATH "$ORIGIN")
+  add_dependencies(sentry_session mid360_gpu)
+  target_compile_definitions(sentry_session PRIVATE SENTRY_MID360_GPU)
+  target_link_libraries(sentry_session PRIVATE ${CMAKE_DL_LIBS})
+  install(TARGETS mid360_gpu LIBRARY DESTINATION lib)
+  install(FILES "${warp_root}/bin/warp.so" DESTINATION lib)
+  install(DIRECTORY "${warp_root}/../warp_lang-1.20.0.dist-info/licenses/" DESTINATION share/sentry/licenses/warp)
+  install(FILES ${aot_files} DESTINATION share/sentry/lidar)
+else()
+  file(READ "${PROJECT_SOURCE_DIR}/config/simulation.yaml" cpu_config)
+  string(REPLACE "lidar-backend: warp" "lidar-backend: cpu" cpu_config "${cpu_config}")
+  file(WRITE "${PROJECT_BINARY_DIR}/simulation.yaml" "${cpu_config}")
+endif()
 target_include_directories(sentry_session PRIVATE native/full)
 target_link_libraries(sentry_session PUBLIC full_plant sentry_host_wire sentry_model yaml-cpp)
 add_dependencies(sentry_session sentry-firmware)
@@ -182,6 +214,12 @@ add_custom_target(check-rmuc-map ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rmuc-m
 install(PROGRAMS scripts/convert-rmuc DESTINATION bin RENAME sentry-convert-rmuc)
 install(DIRECTORY assets/cad assets/lidar assets/worlds DESTINATION share/sentry/assets
   PATTERN "__pycache__" EXCLUDE)
+# Incremental upgrades retain user settings but retire the previous Python scanner.
+install(CODE [[
+  set(lidar_dir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/sentry/assets/lidar")
+  file(GLOB bytecode "${lidar_dir}/__pycache__/warp_worker.*.pyc")
+  file(REMOVE "${lidar_dir}/warp_worker.py" ${bytecode})
+]])
 install(FILES assets/scene-template.xml DESTINATION share/sentry/assets)
 install(FILES config/virtual_mc02.yaml DESTINATION share/sentry/config)
 # Defaults are seeded once; a rebuild must not overwrite deployment settings.
@@ -190,10 +228,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/experiment.yaml")
   list(APPEND runtime_configs experiment.yaml)
 endif()
 foreach(config IN LISTS runtime_configs)
+  set(config_path "${CMAKE_CURRENT_SOURCE_DIR}/config/${config}")
+  if(config STREQUAL "simulation.yaml" AND NOT SENTRY_MID360_GPU)
+    set(config_path "${PROJECT_BINARY_DIR}/simulation.yaml")
+  endif()
   install(CODE "
     if(NOT EXISTS \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/share/sentry/config/${config}\")
       file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/share/sentry/config\"
-        TYPE FILE FILES \"${CMAKE_CURRENT_SOURCE_DIR}/config/${config}\")
+        TYPE FILE FILES \"${config_path}\")
     endif()")
 endforeach()
 install(CODE "set(SIM_EXECUTABLE \"$<TARGET_FILE:sentry-sim>\")\nset(FFMPEG_EXECUTABLE \"${FFMPEG_EXECUTABLE}\")")

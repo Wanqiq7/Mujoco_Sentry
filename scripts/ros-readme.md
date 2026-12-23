@@ -12,8 +12,8 @@ arbitration. Generated configuration, logs and provenance stay under `--output`.
 ## Build and install
 
 Host dependencies are ROS 2 Jazzy, the installed navigation workspace, a MuJoCo
-4.1 C SDK, TinyXML2, yaml-cpp, PNG, SDL2 development files, EGL/OpenGL and X11. The optional Warp backend
-also needs a CUDA GPU and a Python environment with `mujoco-lidar[warp]`.
+4.1 C SDK, TinyXML2, yaml-cpp, PNG, SDL2 development files, EGL/OpenGL and X11. The Warp backend
+needs an sm_89 CUDA GPU and compatible driver. AOT generation at build time uses Warp 1.20.0 and MuJoCo-LiDAR.
 The navigation workspace must already be built. The launcher checks its package
 origins, action/lifecycle interfaces, Point-LIO component registration, the
 custom executor profile and shared-library linkage of both Point-LIO and
@@ -82,7 +82,7 @@ to `$HOME/Sentry/navi_minco_bit_jazzy/install`; override it with
 
 ```sh
 ./dist/sentry/bin/sentry-sim --scene rmuc-2026 --gui --rviz \
-  --lidar-backend warp --lidar-python /path/to/warp-venv/bin/python
+  --lidar-backend warp
 ```
 
 `--gui` displays the live ROS-owned MuJoCo session. Drag to orbit, right-drag to
@@ -291,7 +291,7 @@ prediction, conversion uses the most recent available transform directly.
 GICP and MPC CSV, ROS logs, and workspace audit snapshots stay within the output.
 CSV distinguishes requested, shaped-command and measured translation velocities.
 Common startup errors identify the missing navigation setup file,
-message package, Point-LIO component/library, or Warp Python/CUDA dependency.
+message package, Point-LIO component/library, or Warp GPU module/CUDA driver.
 Run `--preflight` to check the selected navigation installation. A Warp startup
 failure exits with its diagnostic and does not switch backends. Install/build
 the required dependencies explicitly, then retry with a fresh output directory.

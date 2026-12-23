@@ -16,10 +16,9 @@ ray timing within the segment, material response, intensity or multi-return.
 Only geometry groups 0/1/2 are scanned; body MID360 is excluded.
 PLY output contains valid returns only, in the world frame, in metres.
 
-Default GPU backend: official mujoco-lidar[warp] Python package, cuda:0.
-assets/lidar/warp_worker.py adapts the native simulator poses to its ray
-intersection kernels using pre-filtered active geometry, SAH mesh BVHs,
-pre-allocated pinned buffers, and CUDA Graphs.
-The upstream worker and native CPU both consume the same pattern/cursor.
-Worker protocol MID5 sends active geom poses in float32 with epoch tags for
-asynchronous segment pipelining and returns float32 hit ranges directly.
+GPU backend: native/simulation/lidar_warp_native.cpp uses Warp 1.20.0 native
+BVH and AOT kernels generated from tools/mid360/kernels.py with
+mujoco-lidar 0.3.5. tools/mid360/build.py generates the sm_89 CUBIN and
+float32 direction table from this pattern at build time. The installed module
+and matching Warp native library run in-process using CUDA Graphs.
+Only kernel generation requires Python. Warp licenses ship in share/sentry/licenses/warp.

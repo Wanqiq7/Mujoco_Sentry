@@ -11,7 +11,7 @@
 
 namespace sentry {
 // MuJoCo-LiDAR's Livox pattern and CPU ray convention, in a native runtime.
-class WarpLidar;
+class WarpScanner;
 class Mid360 {
  public:
   struct Return {
@@ -20,9 +20,8 @@ class Mid360 {
     uint32_t offset_ns = 0;
   };
   Mid360(const mjModel* model, const std::filesystem::path& pattern,
-         const std::string& backend = "cpu", const std::filesystem::path& xml = {},
-         const std::filesystem::path& python = {}, const std::filesystem::path& worker = {},
-         unsigned segments = 1, bool publish_segments = false);
+         const std::string& backend = "cpu", unsigned segments = 1,
+         bool publish_segments = false);
   ~Mid360();
   const std::string& backend() const { return backend_; }
   void update(const mjModel* model, mjData* data);
@@ -53,7 +52,7 @@ class Mid360 {
   void drain_warp_replies();
   void finalize_frame();
 
-  std::unique_ptr<WarpLidar> warp_;
+  std::unique_ptr<WarpScanner> warp_;
   std::string backend_;
   int site_;
   uint64_t epoch_ = 1;

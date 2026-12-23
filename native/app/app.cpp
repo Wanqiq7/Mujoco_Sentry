@@ -149,17 +149,13 @@ Options options(int argc, char** argv, bool use_firmware_control) {
   o.config.virtual_wiring = o.assets.parent_path() / "config/virtual_mc02.yaml";
   o.config.virtual_wiring_snapshot = YAML::Dump(YAML::LoadFile(o.config.virtual_wiring.string()));
   o.config.lidar_pattern = o.assets / "lidar/mid360.npy";
-  o.config.lidar_worker = o.assets / "lidar/warp_worker.py";
-  const char* home = std::getenv("HOME");
-  if (home) o.config.lidar_python = std::filesystem::path(home) / ".local/opt/mujoco-lidar-venv/bin/python";
-  if (const char* python = std::getenv("SENTRY_LIDAR_PYTHON")) o.config.lidar_python = python;
   if (const char* backend = std::getenv("SENTRY_LIDAR_BACKEND")) o.config.lidar_backend = backend;
   for (int i = 1; i < argc; ++i) {
     std::string key = argv[i];
     if (key == "--help" || key == "-h") {
       std::cout
           << "sentry-sim [--headless] [--duration SEC] [--csv FILE]\n"
-             "  --lidar-backend warp|cpu --lidar-python PATH\n"
+             "  --lidar-backend warp|cpu\n"
              "  --no-lidar --lidar-ply FILE (latest MID360 scan, world frame)\n"
              "  --model-dir DIR --xml FILE --rebuild-xml --full-mesh --generate-only\n"
              "  --scene template|flat|simple|simple-tunnel|rmuc-2026|FILE\n"
@@ -204,8 +200,6 @@ Options options(int argc, char** argv, bool use_firmware_control) {
       throw std::runtime_error("Nominal parameter overrides are no longer supported");
     else if (key == "lidar-backend")
       o.config.lidar_backend = value();
-    else if (key == "lidar-python")
-      o.config.lidar_python = value();
     else if (key == "no-lidar")
       o.config.lidar_enabled = false;
     else if (key == "lidar")
@@ -426,7 +420,6 @@ void record_provenance(const Options& o) {
        << "\nlidar-enabled: " << o.config.lidar_enabled
        << "\nlidar-backend: " << o.config.lidar_backend
        << "\nlidar-segments: " << o.config.lidar_segments
-       << "\nlidar-python: " << o.config.lidar_python.string()
        << "\nlidar-pattern: " << o.config.lidar_pattern.string()
        << "\npower-clipping: " << o.config.power_clipping
        << "\nslope-compensation: " << o.config.slope_compensation << "\nmode: " << o.mode

@@ -39,6 +39,10 @@ def main():
     node = rclpy.create_node("sensor_timing_regression")
     samples = {name: [] for name in ("clock", "imu", "yaw", "joints", "lidar")}
     firmware_tasks = []
+    segmented = (os.getenv("SENTRY_RMUC_AVOIDANCE") == "full"
+                 and Path(args.scene).name in ("rmuc-2026", "rmuc_2026.xml"))
+    lidar_period = 10_000_000 if segmented else 100_000_000
+    expected_offsets = set(range(0, lidar_period, 10_000_000))
     acquisition_offsets = set()
     firmware_subscription = node.create_subscription(
         UInt32, "/sim/firmware/tasks", lambda msg: firmware_tasks.append(msg.data), 100)
@@ -55,9 +59,8 @@ def main():
                 if stamp != msg.timebase or msg.point_num != len(msg.points) or not msg.point_num:
                     raise AssertionError("Malformed LiDAR frame")
                 offsets = tuple(sorted({p.offset_time for p in msg.points}))
-                allowed = set(range(0, 100_000_000, 10_000_000))
                 acquisition_offsets.update(offsets)
-                if not set(offsets).issubset(allowed):
+                if not set(offsets).issubset(expected_offsets):
                     raise AssertionError(("LiDAR acquisition offsets", offsets))
             samples[name].append(stamp)
         return callback
@@ -94,7 +97,9 @@ def main():
             child = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                      start_new_session=True)
             deadline = time.monotonic() + 120
-            while len(samples["lidar"]) < 3 or not all(samples.values()):
+            # Three small packets can arrive before firmware startup and DDS discovery finish.
+            while (not all(samples.values()) or len(samples["lidar"]) < 3
+                   or not firmware_tasks or firmware_tasks[-1] < 10):
                 if child.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Sensor startup failed; inspect run.log")
                 spin(.01)
@@ -124,19 +129,19 @@ def main():
             if child.returncode:
                 raise RuntimeError(f"Simulator exited with {child.returncode}")
         summary = {}
-        if acquisition_offsets != set(range(0, 100_000_000, 10_000_000)):
+        if acquisition_offsets != expected_offsets:
             raise AssertionError("Observed scans did not cover every acquisition segment")
-        if not firmware_tasks or max(firmware_tasks) < 10:
-            raise AssertionError("ROS entry did not run the complete firmware process")
         for name, stamps in samples.items():
             drops = [i for i in range(1, len(stamps)) if stamps[i] < stamps[i - 1]]
             period = {"clock": 1_000_000, "imu": 1_000_000, "yaw": 1_000_000,
-                      "joints": 5_000_000, "lidar": 100_000_000}[name]
+                      "joints": 5_000_000, "lidar": lidar_period}[name]
             if len(drops) != 1 or not all(t % period == 0 for t in stamps):
                 raise AssertionError((name, "wrong period/reset", drops))
             if any(b <= a for a, b in zip(stamps, stamps[1:]) if b >= a):
                 raise AssertionError((name, "duplicate sample"))
             summary[name] = {"samples": len(stamps), "period_ns": period, "resets": len(drops)}
+        if not any(b - a == lidar_period for a, b in zip(samples["lidar"], samples["lidar"][1:])):
+            raise AssertionError("No consecutive LiDAR samples at the expected period")
         for csv in (output / "run").rglob("simulation.csv"):
             contract = csv.with_name("sensor-contract.yaml")
             if not contract.is_file():
@@ -146,7 +151,8 @@ def main():
             raise AssertionError("Reset or external dependency audit failed")
         (output / "timing.json").write_text(json.dumps(summary, indent=2))
         print(json.dumps(summary, indent=2))
-        print("1 ms IMU/yaw/clock, 5 ms joints, 100 ms clouds with 10 ms offsets; pause/step/reset passed")
+        print(f"1 ms IMU/yaw/clock, 5 ms joints, {lidar_period // 1_000_000} ms LiDAR. "
+              "Pause, step and reset passed.")
     finally:
         if child is not None and child.poll() is None:
             os.killpg(child.pid, signal.SIGINT)

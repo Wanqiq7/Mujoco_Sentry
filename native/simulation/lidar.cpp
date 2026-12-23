@@ -1,6 +1,8 @@
 // Native adaptation of MuJoCo-LiDAR (MIT). See assets/lidar/SOURCE and LICENSE.
 #include "lidar.hpp"
 
+#include <dlfcn.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -9,13 +11,36 @@
 #include <regex>
 #include <stdexcept>
 
-#include "lidar_warp.hpp"
+#include "lidar_warp_native.hpp"
 
 namespace sentry {
+namespace {
+std::unique_ptr<WarpScanner> load_warp(const mjModel* model, int site,
+                                       const std::filesystem::path& pattern) {
+#ifdef SENTRY_MID360_GPU
+  const auto bin = std::filesystem::canonical("/proc/self/exe").parent_path();
+  const bool installed = bin.filename() == "libexec";
+  const auto module = (installed ? bin.parent_path() / "lib" : bin) / "libmid360_gpu.so";
+  const auto resources = installed ? bin.parent_path() / "share/sentry/lidar" : bin / "mid360-aot";
+  // Warp owns process-wide CUDA state. Keep its module loaded across session restarts.
+  static const auto create = [&] {
+    void* library = dlopen(module.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!library) throw std::runtime_error(std::string("MID360 GPU module: ") + dlerror());
+    auto factory =
+        reinterpret_cast<decltype(&mid360_gpu_create)>(dlsym(library, "mid360_gpu_create"));
+    if (!factory) throw std::runtime_error(dlerror());
+    return factory;
+  }();
+  return std::unique_ptr<WarpScanner>(create(model, site, pattern.c_str(), resources.c_str()));
+#else
+  throw std::runtime_error(
+      "MID360 GPU support was disabled at build time. Use --lidar-backend cpu");
+#endif
+}
+}  // namespace
+
 Mid360::Mid360(const mjModel* model, const std::filesystem::path& pattern,
-               const std::string& backend, const std::filesystem::path& xml,
-               const std::filesystem::path& python, const std::filesystem::path& worker,
-               unsigned segments, bool publish_segments)
+               const std::string& backend, unsigned segments, bool publish_segments)
     : backend_(backend), segments_(segments), publish_segments_(publish_segments) {
   if (segments == 0 || 24000 % segments != 0)
     throw std::invalid_argument("MID360 segments must divide 24000");
@@ -57,7 +82,7 @@ Mid360::Mid360(const mjModel* model, const std::filesystem::path& pattern,
   pending_segments_.reserve(segments_);
   if (backend == "warp") {
     warp_ranges_.reserve(24000 / segments_);
-    warp_ = std::make_unique<WarpLidar>(model, xml, pattern, python, worker);
+    warp_ = load_warp(model, site_, pattern);
   }
 }
 
@@ -66,11 +91,7 @@ Mid360::~Mid360() = default;
 bool Mid360::consume_warp_reply(bool blocking) {
   uint64_t reply_epoch = 0;
   uint32_t reply_rays = 0;
-  if (blocking) {
-    warp_->receive_one(reply_epoch, reply_rays, warp_ranges_);
-  } else if (!warp_->try_receive(reply_epoch, reply_rays, warp_ranges_)) {
-    return false;
-  }
+  if (!warp_->receive(blocking, reply_epoch, reply_rays, warp_ranges_)) return false;
   // Discard replies belonging to an earlier reset epoch.
   if (reply_epoch != epoch_) return true;
   if (pending_jobs_.empty()) throw std::runtime_error("Unexpected MID360 Warp reply");
@@ -123,7 +144,7 @@ void Mid360::reset() {
   pending_jobs_.clear();
   segment_ = 0;
   last_sample_ = -1;
-  drain_warp_replies();
+  while (warp_ && warp_->in_flight()) consume_warp_reply(true);
 }
 
 void Mid360::update(const mjModel* model, mjData* data) {
@@ -142,10 +163,10 @@ void Mid360::update(const mjModel* model, mjData* data) {
 
   if (warp_) {
     drain_warp_replies();
-    while (warp_->in_flight() >= WarpLidar::kMaxInFlight) consume_warp_reply(true);
+    while (warp_->in_flight() >= WarpScanner::kMaxInFlight) consume_warp_reply(true);
     pending_jobs_.push_back(
         {cursor_, static_cast<unsigned>(rays), segment_, offset_ns, origin_arr, rotation_arr});
-    warp_->submit(model, data, site_, epoch_, cursor_, rays);
+    warp_->submit(data, epoch_, cursor_, rays);
     cursor_ = (cursor_ + rays) % local_dirs_.size();
     if (++segment_ == segments_ || publish_segments_) {
       while (!pending_jobs_.empty()) consume_warp_reply(true);

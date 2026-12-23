@@ -367,12 +367,6 @@ def main():
                 raise RuntimeError(
                     "--output must be outside the read-only navigation workspace and install prefix"
                 )
-        # Keep Warp's version-isolated CUDA kernel cache persistent across runs
-        # and reset epochs before run_epoch() isolates XDG_CACHE_HOME per output.
-        if not os.environ.get("WARP_CACHE_PATH"):
-            xdg_cache = os.environ.get("XDG_CACHE_HOME")
-            cache_root = Path(xdg_cache) if xdg_cache else Path.home() / ".cache"
-            os.environ["WARP_CACHE_PATH"] = str(cache_root / "warp")
         os.environ.update(PYTHONDONTWRITEBYTECODE="1")
         configure_environment(args.navigation_prefix)
         check_dependencies(

@@ -91,14 +91,14 @@ CSV 末尾的 `normal_rf_n`、`normal_lf_n`、`normal_lb_n` 和 `normal_rb_n` �
 ./dist/sentry/bin/sentry-sim --headless --duration 1 --lidar --lidar-backend cpu
 ```
 
-安装包含启动器、C++ 程序、CAD/模型、配置、非系统动态库、ffmpeg 及许可证。启动器相对查找资源/库/工具；不需要原 CAD 目录、固件目录或联网；默认 GPU 雷达需要本机 Python/Warp 环境。用 `--lidar-backend cpu` 可纯 C++ 运行。系统 glibc/内核及 GPU 驱动由宿主提供，因此这是当前 Linux ABI 的可移动目录，不承诺跨发行版或架构运行。
+安装包含启动器、C++ 程序、CAD/模型、配置、非系统动态库、ffmpeg 及许可证。启动器相对查找资源/库/工具；不需要原 CAD 目录、固件目录或联网；默认 GPU 雷达使用随包安装的 C++ 模块与 Warp 原生库，需要兼容的 NVIDIA 驱动和 sm_89 GPU。用 `--lidar-backend cpu` 可纯 C++ 运行。系统 glibc/内核及 GPU 驱动由宿主提供，因此这是当前 Linux ABI 的可移动目录，不承诺跨发行版或架构运行。
 
 随包 `DEPLOYMENT.md` 列出了基础运行和各项可选功能的宿主要求。ROS 2 Jazzy 导航联调的构建、安装和启动命令见 [ROS 使用说明](scripts/ros-readme.md)。
 
 ## MID360 激光雷达
 
 车上的 MID360 默认启用。使用 MuJoCo-LiDAR 的原始 Livox 非重复扫描数据，
-默认通过独立工作进程调用上游 Warp/CUDA GPU 后端扫描：10 Hz，每帧 24,000 条射线，
+默认由进程内 C++ Warp/CUDA GPU 后端扫描：10 Hz，每帧 24,000 条射线，
 有效距离 0.1–40 m。坐标原点是 CAD MID360 坐标原点，随其安装部件运动。
 视图中的青绿色点是最新一帧有效回波；为了显示效率，最多绘制 2,000 点。
 点云扫描随仿真时间推进，暂停停止更新，R 重置扫描序列。
@@ -112,15 +112,12 @@ CSV 末尾的 `normal_rf_n`、`normal_lf_n`、`normal_lb_n` 和 `normal_rb_n` �
 
 `--lidar-ply` 导出结束时最新一帧的全部有效点（世界系、米），不是累计地图。
 可在 `config/simulation.yaml` 设置 `lidar-enabled: false` 关闭扫描。
-当前模型为理想单回波几何扫描，不模拟材质反射率、强度、扫描帧内运动畸变；
-一帧采用同一时刻传感器位姿。机器人自身其他部件会产生正常遮挡。
+当前模型采用理想单回波几何扫描，不模拟材质反射率和强度。
+独立模式每帧使用一个位姿，ROS 按 10 ms 分段采样，每段 2,400 条射线。机器人自身其他部件会产生正常遮挡。
 复用旧 XML 时需要 `--rebuild-xml` 以加入 `mid360_site`。
 
-MuJoCo-LiDAR 的 Python 包安装于本机独立环境
-`~/.local/opt/mujoco-lidar-venv`，可用于上游 API 和示例。
-GPU 雷达需要此环境中的 `mujoco-lidar[warp]`。默认使用 `cuda:0`，GPU 不可用时明确报错，不静默回退。
-可通过 `--lidar-python /path/to/python` 或 `SENTRY_LIDAR_PYTHON` 指定其他已安装依赖的 Python。
-`--lidar-backend cpu` 使用原生 C++ `mj_multiRay`，不需要 Python。
-GPU 工作进程只接收当前场景和传感器位姿并返回点云，控制与物理保持 C++ 实现。
-该雷达依赖例外经用户确认，见 ADR 0005。
+`--lidar-backend warp` 在仿真进程中使用 C++、Warp 原生库和 CUDA Graph。
+构建时从扫描数据生成方向表并预编译射线求交内核，运行时直接使用当前 MuJoCo 场景和采样位姿。
+GPU 后端使用 `cuda:0`，当前安装包支持 `sm_89`。设备不可用时会明确报错。
+`--lidar-backend cpu` 使用原生 C++ `mj_multiRay`。两种雷达后端在运行时均不需要 Python。
 扫描数据来源、固定版本和校验值见 `assets/lidar/SOURCE`，MIT 许可证随资源安装。

@@ -28,7 +28,7 @@ struct Config {
   bool lidar_enabled = false;
   unsigned lidar_segments = 1;
   bool publish_lidar_segments = false;
-  std::filesystem::path lidar_pattern, lidar_python, lidar_worker;
+  std::filesystem::path lidar_pattern;
   std::filesystem::path virtual_wiring, firmware_program;
   std::string virtual_wiring_snapshot;
   std::shared_ptr<int> firmware_snapshot;

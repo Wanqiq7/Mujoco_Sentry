@@ -15,6 +15,8 @@ Environment overrides:
   BUILD_TYPE        CMake build type (default: Release).
   Firmware source is fixed at firmware/.
   MUJOCO_ROOT       MuJoCo SDK (default: $HOME/.local/opt/mujoco-4.1.0).
+  SENTRY_MID360_GPU Build the native Warp scanner (ON by default, OFF for CPU only).
+  MID360_PYTHON     Build-time Warp interpreter (default: $HOME/.local/opt/mujoco-lidar-venv/bin/python).
   ROS_SETUP         ROS Jazzy setup file (default: /opt/ros/jazzy/setup.bash).
   NAVIGATION_PREFIX Navigation install (default: $HOME/Sentry/navi_minco_bit_jazzy/install).
 EOF
@@ -81,6 +83,8 @@ done
 cmake_args=(
     "-DCMAKE_BUILD_TYPE=$build_type"
     -DSENTRY_WITH_ROS=ON
+    "-DSENTRY_MID360_GPU=${SENTRY_MID360_GPU:-ON}"
+    "-DMID360_PYTHON=${MID360_PYTHON:-$HOME/.local/opt/mujoco-lidar-venv/bin/python}"
     -DPython3_EXECUTABLE=/usr/bin/python3
     "-DMUJOCO_ROOT=$(realpath -- "$mujoco_dir")"
 )

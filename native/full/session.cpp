@@ -237,12 +237,9 @@ struct Session::Impl {
 Session::Session(const std::filesystem::path& file, const Config& c)
     : impl_(std::make_unique<Impl>(file, c)) {
   if (c.lidar_enabled) {
-    auto source =
-        c.startup_model.ready() ? std::filesystem::path("mjb:" + c.startup_model.path()) : file;
-    impl_->lidar =
-        std::make_unique<Mid360>(impl_->model.get(), c.lidar_pattern, c.lidar_backend, source,
-                                 c.lidar_python, c.lidar_worker, c.lidar_segments,
-                                 c.publish_lidar_segments);
+    impl_->lidar = std::make_unique<Mid360>(impl_->model.get(), c.lidar_pattern,
+                                            c.lidar_backend, c.lidar_segments,
+                                            c.publish_lidar_segments);
     impl_->lidar->update(impl_->model.get(), impl_->data.get());
   }
 }

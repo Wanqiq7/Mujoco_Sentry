@@ -6,6 +6,15 @@
 
 在兼容的 Linux x86-64 主机准备 CMake ≥ 3.22、Ninja、C++20 编译器、MuJoCo 4.1.0 C SDK、TinyXML2、yaml-cpp、libpng、SDL2、X11、EGL/OpenGL 开发库和 ffmpeg。统一构建还需要 ROS 2 Jazzy、导航安装和官方 XRobot 1.0.1。固件固定在 `firmware/`；其他路径可通过 `MUJOCO_ROOT`、`ROS_SETUP` 和 `NAVIGATION_PREFIX` 设置。
 
+默认构建会在 `~/.local/opt/mujoco-lidar-venv/bin/python` 中预编译 GPU 内核。该解释器独立于 ROS 的系统 Python。已验证的构建依赖可按以下命令安装，另需 zlib 开发库。
+
+```sh
+python3 -m venv ~/.local/opt/mujoco-lidar-venv
+~/.local/opt/mujoco-lidar-venv/bin/python -m pip install 'warp-lang==1.20.0' 'mujoco-lidar==0.3.5' 'mujoco==4.1.0' 'numpy==2.5.5'
+```
+
+已有环境可用 `MID360_PYTHON=/path/to/python ./build.bash` 指定。仅需 CPU 时用 `SENTRY_MID360_GPU=OFF ./build.bash` 跳过 Warp 构建。新装的仅 CPU 包默认选择 CPU。升级安装保留原配置，开发入口仍读取源码配置，需要时加 `--lidar-backend cpu`。
+
 首次检出后，先运行恢复脚本。仿真仓使用 SHA-256，固件仓使用 SHA-1，因此用 `firmware.revision` 固定固件提交。脚本会恢复该提交、LibXR 和锁定的第三方模块。已有固件版本不符时脚本会停止，保留原目录。日常修改固件后直接运行构建命令。
 
 本次验证使用导航 `Wanqiq7/Pldx_ws@da117b98` 及其通信桥子模块 `GUET-PLDX/ROS2_LIBXR@74bd317`。先按导航仓说明初始化子模块并完成构建。如果导航工作区位于自定义目录，请将 `NAVIGATION_ROOT` 指向其根目录，将 `NAVIGATION_PREFIX` 指向该目录下的 `install/`。
@@ -26,7 +35,7 @@
 ./run.bash --help
 ```
 
-第一条命令在导航关闭时应返回含 `"steps":1000` 的 JSON 和退出码 0。窗口需要可用的 X11 显示与 OpenGL 驱动。如果配置选用 Warp 而宿主没有 CUDA 和对应 Python 环境，改用 `./run.bash --lidar --lidar-backend cpu` 或 `./run.bash --no-lidar`。
+第一条命令在导航关闭时应返回含 `"steps":1000` 的 JSON 和退出码 0。窗口需要可用的 X11 显示与 OpenGL 驱动。如果配置选用 Warp 而宿主没有兼容的 CUDA 驱动或 sm_89 GPU，改用 `./run.bash --lidar --lidar-backend cpu` 或 `./run.bash --no-lidar`。
 
 - `config/launch.yaml`：`gui.enabled` 控制窗口，`navigation.enabled` 控制导航，`duration` 是可选的仿真秒数。两个开关独立，同一构建可跑四种组合。启用导航前可设置 `NAVIGATION_PREFIX`，启用后用 `./run.bash --headless --preflight` 检查环境；详见 [ROS 说明](scripts/ros-readme.md)。
 - `config/simulation.yaml`：模型、环境和运行参数。`--launch-config`、`--config` 分别选择两个文件，显式相对路径从当前工作目录解析。**本次命令行参数 > 选定文件 > 程序默认值**。`--gui`、`--headless` 和 `--duration` 均不回写。

@@ -10,13 +10,14 @@ Run from any working directory:
 ```
 
 Move this entire directory together. Programs, libraries, ffmpeg, configuration
-and CAD assets are resolved relative to the launcher. No firmware/CAD checkout is required. The default GPU LiDAR needs the
-Python/Warp environment described below; `--lidar-backend cpu` is Python-free. The host provides Linux/glibc and graphics drivers.
+and CAD assets are resolved relative to the launcher. No firmware/CAD checkout
+is required. The GPU LiDAR uses the packaged C++ module and Warp native library.
+The host provides Linux/glibc and graphics drivers.
 
-Startup configuration: `share/sentry/config/launch.yaml`. With
-`navigation.enabled: false` (default), the launcher does not load ROS or check any
-navigation workspace. Set it to `true` to start ROS navigation with the same
-command; see `share/sentry/ROS.md` for dependencies and options. To use a different
+For standalone runs, set `navigation.enabled: false` in
+`share/sentry/config/launch.yaml`. This skips ROS and navigation workspace checks.
+With navigation enabled, the launcher also needs ROS and Python.
+See `share/sentry/ROS.md` for dependencies and options. To use a different
 startup file pass `--launch-config YAML`. Set `gui.enabled: false` to run without
 a window. Optional top-level `duration` is in seconds for bounded runs. `--gui`,
 `--headless` and `--duration SEC` override these settings for one run only.
@@ -32,15 +33,13 @@ Third-party notices: `share/sentry/licenses/`.
 Use `bin/sentry-sim --help` for options. W/A/S/D move; P pauses; R resets; O/X
 request firmware rotor mode; H/G open panels; V changes camera; Esc exits.
 
-MID360 is enabled by default (10 Hz, 24,000 rays/scan, Warp/CUDA GPU backend). The cyan
+MID360 is enabled by default (10 Hz, 24,000 rays/scan). The cyan
 points show the latest scan. Export it in world coordinates (metres) with
 `bin/sentry-sim --headless --duration 1 --lidar-ply mid360.ply`. Use `--no-lidar`
 to disable scanning. Scans are ideal single-pose geometry returns without
 intensity or within-scan motion distortion. Scan data and MIT license are in
 `share/sentry/assets/lidar/`.
 
-The GPU worker uses `~/.local/opt/mujoco-lidar-venv/bin/python` by default.
-Install `mujoco-lidar[warp]` there, or select an existing environment with
-`--lidar-python /path/to/python` / `SENTRY_LIDAR_PYTHON`. CUDA-capable NVIDIA
-hardware and a compatible driver are required. GPU failure is an error; use
-`--lidar-backend cpu` to explicitly choose the native CPU implementation.
+The packaged GPU module requires an sm_89 NVIDIA GPU and a compatible CUDA
+driver. GPU errors stop the scan. Use `--lidar-backend cpu` to choose the native
+CPU implementation. The installed scanner does not start Python.

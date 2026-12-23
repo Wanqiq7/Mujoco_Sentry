@@ -22,5 +22,5 @@ APP='/opt/sentry'
 |---|---|
 | 基础无界面 / CPU 扫描 | 同架构、兼容 Linux ABI 与 glibc，动态加载器、`/bin/sh`、`dirname`、`/proc`、可写临时目录与输出目录。已验证 Ubuntu 24.04 x86-64，不保证跨架构或跨发行版。 |
 | 窗口或离屏渲染 | 窗口需 X11、`DISPLAY` 与兼容 OpenGL 驱动；离屏图像和视频需可用的 EGL/OpenGL 实现。 |
-| Warp 扫描 | CUDA 可用的 NVIDIA GPU、驱动、已安装 MuJoCo 与 `mujoco-lidar[warp]` 的 Python 环境。用 `--lidar-python /path/to/python` 或 `SENTRY_LIDAR_PYTHON` 指定解释器；不会自动切到 CPU。 |
+| Warp 扫描 | 当前 GPU 制品需要 sm_89 NVIDIA GPU 和兼容 CUDA 驱动；C++ 模块、Warp 原生库和预编译内核随包安装。雷达运行不需要 Python；GPU 出错不会自动切到 CPU。 |
 | 导航 | ROS 2 Jazzy、Python 3、Bash、`ldd` 及兼容的导航安装前缀。启用 `navigation.enabled` 后通过 `--navigation-prefix /path/to/install` 指定，先用 `--preflight` 检查。仅安装前缀即可，不要复制指向原构建目录的失效链接。审计 Git 工作区时另需 Git。详见 `share/sentry/ROS.md`。 |

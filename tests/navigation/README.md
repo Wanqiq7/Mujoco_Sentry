@@ -36,7 +36,7 @@ The fixture declares the left half before the match for GICP cold start. It stre
 
 ### RMUC four-car encounters (02:26–03:20)
 
-Run from this checkout after `./build.bash`, with ROS 2 Jazzy, the navigation installation and the CUDA Warp lidar environment used by the traffic tests. Use a free local ROS domain (default 84). Run one command at a time.
+Run from this checkout after `./build.bash`, with ROS 2 Jazzy, the navigation installation, the packaged Warp module and a compatible `sm_89` GPU. Use a free local ROS domain (default 84). Run one command at a time.
 
 ```bash
 tests/navigation/rmuc_convoy.bash all          # 1–8, headless, one continuous session
