@@ -96,9 +96,9 @@ if __name__ == "__main__":
         parser.error("expected a finite nonnegative scaling factor")
     if args.library and not args.library.is_file():
         parser.error("missing study library")
-    marker = "Route study: A* search stamps enabled"
+    marker = "A* search stamps enabled"
     if args.recheck and (not args.library or marker.encode() not in args.library.read_bytes()):
-        parser.error("--recheck requires the study library built with search_stamp.patch")
+        parser.error("--recheck requires a study library with A* search stamps")
     if (args.model == "time") != bool(args.timing):
         parser.error("supply --timing only for the time model")
     out = args.out.resolve()

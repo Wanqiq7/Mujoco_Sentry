@@ -175,7 +175,7 @@ def build(output, phase, world, templates, gamepad=False):
             )
             nav_params["prior_map"].pop("footprint")
             nav_params["prior_map"].update(robot_radius=0.321, footprint_padding=0.0)
-            planner["dynamic_avoidance"] = dict(
+            planner.setdefault("dynamic_avoidance", {}).update(
                 mode="full", trace=True, calibration_profile="mujoco_flat_v1",
                 response_sec=0.20, deceleration=2.7, speed_limit=1.5, visible_range=3.0,
                 horizon_sec=1.5, target_radius=0.36,
@@ -292,7 +292,7 @@ def build(output, phase, world, templates, gamepad=False):
                 tunnel_executable = sys.executable
                 tunnel_arguments = [str(Path(__file__).with_name("mujoco_tunnel_navigation.py"))]
             else:
-                tunnel_parameters["tunnel_time"] = "rmuc_route_dir" in templates
+                tunnel_parameters["tunnel_time"] = templates.get("rmuc_navigation") == "tunnel-time-v1"
             actions.append(Node(
                 executable=tunnel_executable,
                 arguments=tunnel_arguments,

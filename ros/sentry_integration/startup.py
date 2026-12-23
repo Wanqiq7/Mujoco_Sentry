@@ -84,7 +84,7 @@ def navigation_templates(args, arguments, simulation):
     if args.phase in ("navigation", "full"):
         profile = yaml.safe_load(templates["sentry1.yaml"])
         nav = executor_parameters(profile, paths[1])
-        if args.route_dir:
+        if args.rmuc_navigation is not None:
             apply_rmuc_route(nav, args.rmuc_navigation)
             if "registration" in args.rmuc_navigation:
                 gicp = yaml.safe_load(templates["gicp_sim.yaml"])
@@ -94,7 +94,7 @@ def navigation_templates(args, arguments, simulation):
                 templates["gicp_sim.yaml"] = yaml.safe_dump(gicp)
                 print("RMUC GICP registration:", args.rmuc_navigation["registration"], flush=True)
             templates["sentry1.yaml"] = yaml.safe_dump(profile)
-            templates["rmuc_route_dir"] = str(args.route_dir)
+            templates["rmuc_navigation"] = args.rmuc_navigation["profile"]
     if args.world == "slalom" and args.phase == "navigation":
         maps = Path(get_package_share_directory("navi2")) / "maps/slalom"
         templates["slalom.yaml"] = (maps / "slalom.yaml").read_text()

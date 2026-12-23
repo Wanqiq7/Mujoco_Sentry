@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import signal
@@ -11,7 +10,6 @@ import yaml
 from .audit import compare, save, snapshot
 from .startup import startup_inputs
 from .navigation_config import apply_rmuc_route, executor_parameters
-from .stack import navigation_environment
 
 RESET_REQUESTED = 75
 
@@ -54,7 +52,6 @@ def configure_environment(prefix):
 def check_dependencies(prefix, phase, world, rviz=False, route=None):
     if route is not None and (world != "rmuc-2026" or phase != "full"):
         raise RuntimeError("rmuc-navigation requires rmuc-2026/full")
-    route_dir = None
     if os.environ.get("ROS_DISTRO") != "jazzy":
         raise RuntimeError(
             f"Expected ROS_DISTRO=jazzy, got {os.environ.get('ROS_DISTRO')!r}"
@@ -140,25 +137,17 @@ def check_dependencies(prefix, phase, world, rviz=False, route=None):
             nav = executor_parameters(yaml.safe_load(profile.read_text()), profile)
             if route is not None:
                 apply_rmuc_route(nav, route)
-                route_dir = Path(sys.argv[0]).resolve().parents[1] / "lib/rmuc-route"
-                base = Path(get_package_prefix("minco_planner")) / "lib/libminco_planner.so"
-                if not (route_dir / "base.sha256").is_file():
-                    raise RuntimeError("Missing tunnel-time-v1. Rebuild with navigation sources.")
-                if hashlib.sha256(base.read_bytes()).hexdigest() != (route_dir / "base.sha256").read_text().strip():
-                    raise RuntimeError("Navigation planner changed. Rebuild tunnel-time-v1 with ./build.bash")
         for binary in binaries:
             linked = subprocess.run(
                 ["ldd", str(binary)], capture_output=True, text=True, check=True,
-                env=navigation_environment(route_dir),
             )
             if "not found" in linked.stdout:
                 raise RuntimeError(f"Runtime dependencies are missing for {binary}:\n{linked.stdout}")
-            if route_dir and binary == executor:
-                expected = route_dir / "libminco_planner.so"
+            if route is not None and binary == executor:
+                expected = Path(get_package_prefix("minco_planner")) / "lib/libminco_planner.so"
                 if f"libminco_planner.so => {expected} " not in linked.stdout:
-                    raise RuntimeError(f"nav_executor did not resolve the experimental planner {expected}")
-                print(f"[navigation] planner={expected} rmuc-navigation={route}", flush=True)
-        return route_dir
+                    raise RuntimeError(f"nav_executor did not resolve the installed planner {expected}")
+                print(f"[navigation] planner={expected} rmuc-navigation={route['profile']}", flush=True)
     except (ImportError, LookupError, OSError) as error:
         raise RuntimeError(
             f"Missing/incompatible navigation installation: {error}"
@@ -386,7 +375,7 @@ def main():
             os.environ["WARP_CACHE_PATH"] = str(cache_root / "warp")
         os.environ.update(PYTHONDONTWRITEBYTECODE="1")
         configure_environment(args.navigation_prefix)
-        args.route_dir = check_dependencies(
+        check_dependencies(
             args.navigation_prefix, args.phase, args.world, args.rviz, args.rmuc_navigation
         )
         view = None

@@ -153,34 +153,15 @@ if(SENTRY_WITH_ROS)
   install(TARGETS sentry-ros simulation_container sentry-tunnel-navigation RUNTIME DESTINATION libexec)
   install(PROGRAMS scripts/sentry-ros-launch DESTINATION libexec)
   install(DIRECTORY ros/ DESTINATION share/sentry/ros PATTERN "__pycache__" EXCLUDE)
-  # A binary-only navigation install can still build and run the baseline.
-  get_filename_component(nav_root "${SENTRY_NAVIGATION_PREFIX}" DIRECTORY)
-  set(planner_src "${nav_root}/src/navigation/minco_planner")
-  set(rog_src "${nav_root}/src/perception/rog_map")
-  if(SENTRY_NAVIGATION_PREFIX STREQUAL "${nav_root}/install" AND
-     EXISTS "${planner_src}/CMakeLists.txt" AND EXISTS "${rog_src}/src/rog_map/field_layer.cpp")
-    set(route_dir "${CMAKE_CURRENT_BINARY_DIR}/rmuc-route")
-    set(study "${CMAKE_CURRENT_SOURCE_DIR}/tests/navigation/route_study")
-    file(GLOB_RECURSE route_inputs CONFIGURE_DEPENDS
-      "${planner_src}/src/*" "${planner_src}/include/*" "${planner_src}/test/*"
-      "${rog_src}/include/*" "${study}/*.patch")
-    set(route_outputs "${route_dir}/libminco_planner.so" "${route_dir}/base.sha256"
-      "${route_dir}/tunnel_navigation_time.py")
-    add_custom_command(OUTPUT ${route_outputs}
-      COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-rmuc-route.bash" "${route_dir}" "${nav_root}"
-      DEPENDS scripts/build-rmuc-route.bash ros/sentry_sim_runtime/tunnel_navigation.py
-        "${study}/build.bash" "${study}/center.bash" "${study}/test_route_cost.cpp"
-        "${study}/test_field_centres.cpp" "${planner_src}/CMakeLists.txt" ${route_inputs}
-        "${rog_src}/src/rog_map/field_layer.cpp" "${rog_src}/src/rog_map/query_adapter.cpp"
-        "${SENTRY_NAVIGATION_PREFIX}/rog_map/lib/librog_map.a"
-        "${SENTRY_NAVIGATION_PREFIX}/minco_planner/lib/libminco_planner.so"
-      VERBATIM)
-    add_custom_target(rmuc-route ALL DEPENDS ${route_outputs})
-    install(FILES "${route_dir}/libminco_planner.so" "${route_dir}/base.sha256" DESTINATION lib/rmuc-route)
-    install(FILES "${route_dir}/tunnel_navigation_time.py" DESTINATION share/sentry/ros/sentry_sim_runtime)
-  else()
-    message(STATUS "No navigation source checkout. Building without the RMUC tunnel experiment.")
-  endif()
+  # Retain the standalone Python tunnel coordinator for route studies.
+  set(tunnel_script "${CMAKE_CURRENT_BINARY_DIR}/rmuc-route/tunnel_navigation_time.py")
+  add_custom_command(OUTPUT "${tunnel_script}"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-rmuc-route.bash" "${CMAKE_CURRENT_BINARY_DIR}/rmuc-route"
+    DEPENDS scripts/build-rmuc-route.bash ros/sentry_sim_runtime/tunnel_navigation.py
+      tests/navigation/route_study/recheck.patch tests/navigation/route_study/entry.patch
+    VERBATIM)
+  add_custom_target(rmuc-route ALL DEPENDS "${tunnel_script}")
+  install(FILES "${tunnel_script}" DESTINATION share/sentry/ros/sentry_sim_runtime)
   install(FILES scripts/ros-readme.md DESTINATION share/sentry RENAME ROS.md)
 endif()
 find_program(FFMPEG_EXECUTABLE ffmpeg REQUIRED)

@@ -44,6 +44,11 @@ class NavigationViewTest(unittest.TestCase):
                         "Displays": [],
                     },
                     {
+                        "Class": "rviz_default_plugins/MarkerArray",
+                        "Enabled": True,
+                        "Topic": {"Value": "/sentry/convoy/plan"},
+                    },
+                    {
                         "Class": "rviz_default_plugins/PointCloud2",
                         "Enabled": False,
                         "Topic": {"Value": "/other"},
@@ -83,11 +88,14 @@ class NavigationViewTest(unittest.TestCase):
         self.assertEqual(yaml.safe_load(self.template.read_text()), self.base)
 
     @patch.dict("os.environ", {"SENTRY_CONVOY_VIEW": "1"})
-    def test_convoy_view_follows_localization_and_adds_diagnostics(self):
+    def test_convoy_view_follows_localization_without_duplicating_tracks(self):
         view = self.render(navigation_view(self.share, "rmuc-2026"))
         manager = view["Visualization Manager"]
         self.assertEqual(manager["Views"]["Current"]["Target Frame"], "base_link")
-        displays = manager["Displays"][-2:]
+        displays = [
+            display for display in manager["Displays"]
+            if display.get("Topic", {}).get("Value", "").startswith("/sentry/convoy/")
+        ]
         self.assertEqual(
             [(d["Class"], d["Topic"]["Value"]) for d in displays],
             [

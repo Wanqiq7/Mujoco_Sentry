@@ -81,7 +81,6 @@ done
 cmake_args=(
     "-DCMAKE_BUILD_TYPE=$build_type"
     -DSENTRY_WITH_ROS=ON
-    "-DSENTRY_NAVIGATION_PREFIX=$(realpath -- "$navigation_prefix")"
     -DPython3_EXECUTABLE=/usr/bin/python3
     "-DMUJOCO_ROOT=$(realpath -- "$mujoco_dir")"
 )
@@ -120,6 +119,8 @@ rm -f -- "$build_dir/generated/firmware_provenance.hpp" \
     {"$build_dir","$install_dir/share/sentry/provenance"}/{control-sources.sha256,source-state.txt}
 printf '[build] Install to %s\n' "$install_dir"
 cmake --install "$build_dir" --prefix "$install_dir"
+# Both navigation profiles now load the installed MINCO planner.
+rm -f -- {"$build_dir","$install_dir/lib"}/rmuc-route/{libminco_planner.so,base.sha256}
 # Retired stateless RViz workaround; navigation_control owns goals and state.
 rm -f -- "$install_dir/share/sentry/ros/rviz_goal_bridge.py"
 printf '[build] Ready: %s/bin/sentry-sim\n' "$install_dir"

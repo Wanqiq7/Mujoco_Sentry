@@ -104,10 +104,6 @@ def navigation_view(share, world):
         _migrate_navigation_controls(config)
         if world == "rmuc-2026" and os.environ.get("SENTRY_CONVOY_VIEW"):
             displays.append({
-                "Class": "rviz_default_plugins/MarkerArray", "Name": "Convoy tracks and velocity delta",
-                "Topic": {"Value": "/sentry/convoy/plan"}, "Enabled": True, "Value": True,
-            })
-            displays.append({
                 "Class": "rviz_default_plugins/Path", "Name": "Driven path (localization)",
                 "Topic": {"Value": "/sentry/convoy/driven"}, "Enabled": True, "Value": True,
                 "Line Style": "Billboards", "Line Width": 0.04, "Color": "255; 158; 32",

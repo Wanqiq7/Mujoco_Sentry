@@ -23,8 +23,9 @@ def read(folder):
     metadata = json.loads(manifest.read_text()) if manifest.exists() else {}
     run = folder / "run.json"
     experiment = json.loads(run.read_text()).get("rmuc_navigation") if run.exists() else None
+    centered = "cell-centred ESDF" in log
     if experiment:
-        if metadata or experiment["profile"] != "tunnel-time-v1" or "Route study: cell-centred ESDF" not in log:
+        if metadata or experiment["profile"] != "tunnel-time-v1" or not centered:
             raise ValueError(f"inconsistent packaged experiment {folder}")
         metadata = dict(recheck_runtime=True, search_stamps=True, entry=True)
     variant = f"{nav_model}-{report['scale']}"
@@ -34,7 +35,7 @@ def read(folder):
         raise ValueError(f"inconsistent recheck runtime {folder}")
     if "recheck_runtime" in metadata:
         if metadata.get("search_stamps"):
-            if "Route study: A* search stamps enabled" not in log:
+            if "A* search stamps enabled" not in log:
                 raise ValueError(f"search stamp support not loaded in {folder}")
             last = -1
             for submitted, search in re.findall(r"submitted_ns=(\d+) search_ns=(\d+)", log):
@@ -54,7 +55,7 @@ def read(folder):
         raise ValueError(f"inconsistent entry control in {folder}")
     if metadata.get("entry"):
         variant += "-entry"
-    if "Route study: cell-centred ESDF" in log:
+    if centered:
         variant += "-center"
     resolution = planner["rog_map"]["resolution"]
     if resolution != 0.05:

@@ -14,7 +14,7 @@ APP='/opt/sentry'
 - `bin/sentry-sim` 是公开入口。`libexec/`、`lib/`、`tools/` 提供内部程序、MuJoCo 和其他运行库、ffmpeg；`share/sentry/assets/` 包含模型、场景和传感器资源。不要只复制可执行文件。
 - 部署入口默认读取 `share/sentry/config/`，开发入口 `./run.bash` 默认读取工程 `config/`。首次安装时从工程填入缺失文件；后续构建保留已有随包配置。复制前检查启动日志对应的文件，尤其是实验和导航开关。
 - `launch.yaml` 选择界面、导航、实验模式和可选运行时长；`simulation.yaml` 管理仿真参数。`--launch-config` 和 `--config` 可分别指定文件，相对路径按调用者的工作目录解析。一次性 `--headless`、`--gui`、`--duration` 优先于文件，文件优先于程序默认值。
-- 正式基准内置于程序，变更须重新构建并交付新程序。工程启动配置已开启 RMUC 2026 完整导航实验，部署时以随包文件为准。使用此实验需保留 `lib/rmuc-route/` 和配套的导航安装。设置 `experiment.enabled: false` 可恢复基准，日志为 `mode=baseline source=embedded overrides=0`。仅在显式启用时读取所选 `launch.yaml` 旁的 `experiment.yaml`。例如仅写 `nominal-wheel-radius: 0.071` 时日志为 `mode=experiment source=embedded overrides=1`。其余标称参数继承基准，模型参数独立。重置沿用本次初始配置，退出并重新启动才会读取运行配置的修改。
+- 正式基准内置于程序，变更须重新构建并交付新程序。工程启动配置已开启 RMUC 2026 完整导航实验，部署时以随包文件为准。基准与实验共用导航安装中的 MINCO，需支持搜索时间戳、通行估时和格心采样。设置 `experiment.enabled: false` 可恢复基准，日志为 `mode=baseline source=embedded overrides=0`。仅在显式启用时读取所选 `launch.yaml` 旁的 `experiment.yaml`。例如仅写 `nominal-wheel-radius: 0.071` 时日志为 `mode=experiment source=embedded overrides=1`。其余标称参数继承基准，模型参数独立。重置沿用本次初始配置，退出并重新启动才会读取运行配置的修改。
 
 ## 宿主条件
 

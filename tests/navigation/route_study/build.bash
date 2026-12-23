@@ -26,7 +26,9 @@ else
     cp "$here/test_route_cost.cpp" "$study/planner/test/"
     sed -i '/ament_add_gtest(test_static_prior_costmap/i\  ament_add_gtest(test_route_cost test/test_route_cost.cpp)\n  target_link_libraries(test_route_cost ${library_name})' "$study/planner/CMakeLists.txt"
 fi
-patch --batch --fuzz=0 -d "$study/planner" -p1 <"$here/search_stamp.patch"
+if ! grep -qF 'A* search stamps enabled' "$study/planner/src/minco_core/visualizer.cpp"; then
+    patch --batch --fuzz=0 -d "$study/planner" -p1 <"$here/search_stamp.patch"
+fi
 bash "$here/center.bash" "$study/planner" "${2:-}"
 cmake -S "$study/planner" -B "$study/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build "$study/build" -j2

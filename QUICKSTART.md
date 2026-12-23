@@ -36,7 +36,15 @@
 
 `tunnel-time-v1` 使用连续 SMAC 代价、行驶和过洞估时、栅格中心 ESDF、出洞后有限次数的绕行复查和左上隧道向东入口制动。ROGMap 保持 5 cm，`cruise_mps` 只用于估时。反向过洞时间沿用正向估计。入口制动使用 Point-LIO 与 GICP 定位得到的底盘横向位移和速度。
 
-`./build.bash` 从导航工作区的 `install` 和配套源码构建私有库，需要 `patch`。原导航安装保持只读。检查 `./run.bash --headless --scene rmuc-2026 --phase full --preflight` 的日志，应有 `mode=experiment`、`rmuc-navigation=tunnel-time-v1` 和 `lib/rmuc-route/libminco_planner.so`。缺少配套库或基准库版本不匹配时会拒绝启动。正式运行的 `run.json` 和 `navigation.yaml` 分别记录实验配置和执行器参数。
+普通导航和 `tunnel-time-v1` 共用导航工作区安装的 `minco_planner`，请先更新导航工程并构建，再运行 `./build.bash`。用 `./run.bash --headless --scene rmuc-2026 --phase full --preflight` 检查日志中的 `mode=experiment`、`rmuc-navigation=tunnel-time-v1` 和 `install/minco_planner/lib/libminco_planner.so`。运行目录的 `run.json` 和 `navigation.yaml` 分别记录实验配置和执行器参数。
+
+### 自由导航与速度场
+
+```bash
+SENTRY_RMUC_TRAFFIC=convoy SENTRY_RMUC_AVOIDANCE=full ./run.bash --scene rmuc-2026 --phase full --gui --rviz --lidar-backend warp --no-gamepad
+```
+
+在 RViz 手动给 Goal。导航工程 `src/navigation/navi2_bringup/params/sentry1.yaml` 的 `planner.dynamic_avoidance.visualize` 默认为 `true`。改为 `false` 并重启可关闭发布。只想隐藏图层时，取消勾选 RViz 中的 `Dynamic tracks and velocity field`。速度场来自规划时的动态目标，空闲或目标静止时可能没有彩色栅格。
 
 ## 3. 观察、重置和重新启动
 

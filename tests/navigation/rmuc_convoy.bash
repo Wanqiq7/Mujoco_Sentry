@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -eo pipefail
 here=$(dirname "$(realpath "$0")")
-root=$(realpath "$here/../..")
 case "${1:-all}" in
     all|sw|ne|nw) scenario=${1:-all} ;;
     *) echo "Usage: $0 [all|sw|ne|nw] [--gui] [--output DIR] [--rate RATE]" >&2; exit 2 ;;
@@ -22,9 +21,7 @@ elif [[ "$scenario" == nw ]]; then
 fi
 for argument in "$@"; do
     if [[ "$argument" == --gui ]]; then
-        bash "$here/convoy/build_diagnostics.bash"
-        export SENTRY_CONVOY_VIEW=1 LD_LIBRARY_PATH="$root/build/convoy:$LD_LIBRARY_PATH"
-        ldd "$NAVIGATION_PREFIX/navi2/lib/navi2/nav_executor" | grep -F "libminco_planner.so => $root/build/convoy/libminco_planner.so "
+        export SENTRY_CONVOY_VIEW=1
     fi
 done
 exec python3 "$here/convoy/run.py" "$scenario" "$@"

@@ -9,13 +9,6 @@ import time
 import yaml
 
 
-def navigation_environment(route_dir):
-    if not route_dir:
-        return os.environ
-    paths = [str(route_dir), os.environ.get("LD_LIBRARY_PATH", "")]
-    return {**os.environ, "LD_LIBRARY_PATH": os.pathsep.join(filter(None, paths))}
-
-
 def start_stack(output, phase, world, simulator, navigation_fd, gamepad=False):
     # Like the upstream entry, allow real contacts to settle before IMU bias
     # initialization. Wait on the actual simulation clock, not elapsed wall time.
@@ -85,6 +78,5 @@ def start_stack(output, phase, world, simulator, navigation_fd, gamepad=False):
          *(["--gamepad"] if gamepad else [])],
         cwd=output,
         pass_fds=(navigation_fd,),
-        env=navigation_environment(templates.get("rmuc_route_dir")),
         start_new_session=True,
     )
