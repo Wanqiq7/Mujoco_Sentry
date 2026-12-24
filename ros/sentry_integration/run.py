@@ -77,7 +77,7 @@ def check_dependencies(prefix, phase, world, rviz=False, route=None):
         if phase != "bridge":
             messages.append("ros_interfaces/msg/Behavior")
             packages.append("point_lio")
-            if world == "rmuc-2026" or phase in ("navigation", "full"):
+            if world in ("rmuc-2026", "rmuc-2027") or phase in ("navigation", "full"):
                 packages.append("icp_relocalization")
         if phase in ("navigation", "full"):
             packages.extend(("minco_planner", "minco_controller", "navi2"))
@@ -117,7 +117,7 @@ def check_dependencies(prefix, phase, world, rviz=False, route=None):
         config_dir = Path(__file__).resolve().parents[1] / "config"
         resources = [library, config_dir / "point_lio_sim.yaml"]
         binaries = [library]
-        if world == "rmuc-2026" or phase in ("navigation", "full"):
+        if world in ("rmuc-2026", "rmuc-2027") or phase in ("navigation", "full"):
             resources.append(config_dir / "gicp_sim.yaml")
         if phase in ("navigation", "full"):
             share = Path(get_package_share_directory("navi2"))
@@ -126,7 +126,7 @@ def check_dependencies(prefix, phase, world, rviz=False, route=None):
             executor = Path(get_package_prefix("navi2")) / "lib/navi2/nav_executor"
             resources.append(executor)
             binaries.append(executor)
-        if phase == "full":
+        if phase == "full" and world != "rmuc-2027":
             coordinator = Path(sys.argv[0]).resolve().with_name("sentry-tunnel-navigation")
             resources.append(coordinator)
             binaries.append(coordinator)
@@ -328,7 +328,7 @@ def main():
     )
     parser.add_argument(
         "--scene", "--world", dest="world",
-        choices=("template", "flat", "simple", "simple-tunnel", "slalom", "rmuc-2026"), default=None
+        choices=("template", "flat", "simple", "simple-tunnel", "slalom", "rmuc-2026", "rmuc-2027"), default=None
     )
     args, simulation_args = parser.parse_known_args()
     if args.world is None:

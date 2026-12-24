@@ -6,6 +6,7 @@
 #include <functional>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -152,6 +153,25 @@ struct Crossing {
   auto key() const { return std::pair{tunnel->name, direction}; }
 };
 
+using Entries = std::set<std::pair<std::string, int>>;
+
+inline std::optional<Crossing> select_planned_crossing(const std::vector<Tunnel> &tunnels,
+                                                       const Path &path, const Entries &completed = {}) {
+  if (path.empty()) return std::nullopt;
+  std::optional<Crossing> selected;
+  std::optional<size_t> first_entry;
+  for (const auto &tunnel : tunnels) {
+    if (auto planned = tunnel.planned_crossing(path); planned &&
+        (!first_entry || planned->first < *first_entry)) {
+      const Crossing candidate{&tunnel, planned->second};
+      if (completed.contains(candidate.key())) continue;
+      first_entry = planned->first;
+      selected = candidate;
+    }
+  }
+  return selected;
+}
+
 inline std::optional<Crossing> select_crossing(const std::vector<Tunnel> &tunnels, Point start,
                                                Point target, const Path &path) {
   for (const auto &tunnel : tunnels) {
@@ -169,18 +189,7 @@ inline std::optional<Crossing> select_crossing(const std::vector<Tunnel> &tunnel
     }
     return Crossing{&tunnel, direction};
   }
-  if (!path.empty()) {
-    std::optional<Crossing> selected;
-    std::optional<size_t> first_entry;
-    for (const auto &tunnel : tunnels) {
-      if (auto planned = tunnel.planned_crossing(path); planned &&
-          (!first_entry || planned->first < *first_entry)) {
-        first_entry = planned->first;
-        selected = Crossing{&tunnel, planned->second};
-      }
-    }
-    return selected;
-  }
+  if (!path.empty()) return select_planned_crossing(tunnels, path);
   for (const auto &tunnel : tunnels) {
     if (int direction = tunnel.direction(start, target)) return Crossing{&tunnel, direction};
   }

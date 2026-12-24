@@ -1,0 +1,7 @@
+world: rmuc_2027.xml
+map: map.yaml
+map_ready: false
+source: RMUC2027_V1.0.0.stp via field_geometry_m.ply
+spawn: {x: 4.6, y: 7.5, z: 0.037, yaw: 0.04}
+real_spawn: {x: 4.6, y: 7.5, z: 0.037, yaw: 0.04}
+spawn_clearance: 0.0

@@ -1,6 +1,6 @@
 --- a/sentry_sim_runtime/tunnel_navigation.py
 +++ b/sentry_sim_runtime/tunnel_navigation.py
-@@ -25,6 +25,8 @@
+@@ -28,6 +28,8 @@
 
  ENTRY_TIMEOUT = 65.0
  PLAN_START_TOLERANCE = 0.75
@@ -9,18 +9,19 @@
 
 
  class EntryUnavailable(RuntimeError):
-@@ -32,7 +34,9 @@
+@@ -35,8 +37,10 @@
 
 
  class TunnelCrossing(Exception):
--    def __init__(self, name, tunnel, direction):
-+    def __init__(self, name, tunnel, direction, *, detour=None, canceled=False):
+-    def __init__(self, name, tunnel, direction, *, path=()):
++    def __init__(self, name, tunnel, direction, *, path=(), detour=None, canceled=False):
 +        self.canceled = canceled
 +        self.detour = detour
+         self.path = path
          self.name = name
          self.tunnel = tunnel
          self.direction = direction
-@@ -69,7 +73,7 @@
+@@ -75,7 +79,7 @@
          self._odom_stamp = None
          self._speed = 0.
          self._gimbal = None
@@ -29,7 +30,7 @@
          self._goal_lock = threading.Lock()
          self._nav = ActionClient(
              self, NavigateToPose, EXECUTOR_NAVIGATION_ACTION
-@@ -91,6 +95,7 @@
+@@ -97,6 +101,7 @@
          self.create_subscription(String, "/sentry/gimbal/status", self._gimbal_cb, 10)
          self.create_subscription(Path, "/astar_path_vis", self._global_path_cb, 1)
          self.get_logger().info("Autonomous tunnel navigation is enabled")
@@ -37,7 +38,7 @@
 
      def _accept_goal(self, _request):
          if not self._nav.server_is_ready() or not self._goal_lock.acquire(blocking=False):
-@@ -104,7 +109,10 @@
+@@ -112,7 +117,10 @@
 
      def _global_path_cb(self, message):
          if message.header.frame_id == "map":
@@ -49,7 +50,7 @@
                  (pose.pose.position.x, pose.pose.position.y) for pose in message.poses
              )
 
-@@ -171,7 +179,8 @@
+@@ -193,7 +201,8 @@
              if goal.is_active:
                  goal.publish_feedback(message.feedback)
 
@@ -59,7 +60,7 @@
          target = request.pose.pose.position
          target_xy = target.x, target.y
          deadline = self._now() + ENTRY_TIMEOUT if approach else None
-@@ -189,20 +198,30 @@
+@@ -211,20 +220,30 @@
              while not result.done():
                  self._check_goal(goal)
                  if monitor:
@@ -82,7 +83,7 @@
                                      status = self._stop_navigation(goal, child, result, "tunnel handoff")
                                      if status == GoalStatus.STATUS_SUCCEEDED:
                                          return result.result()
--                                    raise TunnelCrossing(*crossing)
+-                                    raise TunnelCrossing(*crossing, path=path)
 +                                    detour = None
 +                                    canceled = status == GoalStatus.STATUS_CANCELED
 +                                    if canceled:
@@ -90,11 +91,11 @@
 +                                        length = sum(map(math.dist, path, path[1:]))
 +                                        if length > max(2 * direct, direct + 6.0):
 +                                            detour = (length, direct)
-+                                    raise TunnelCrossing(*crossing, detour=detour, canceled=canceled)
++                                    raise TunnelCrossing(*crossing, path=path, detour=detour, canceled=canceled)
                  if approach:
                      advance = approach()
                      if advance:
-@@ -356,6 +375,26 @@
+@@ -379,6 +398,26 @@
                  self._request_posture(False)
              raise
 
@@ -121,8 +122,8 @@
      def _execute(self, goal):
          posture_requested = False
          try:
-@@ -372,6 +411,10 @@
-                 crossing = self._crossing((pose.position.x, pose.position.y), target_xy)
+@@ -396,6 +435,10 @@
+                 planned_path = ()
                  unavailable_entries = set()
                  completed_crossings = set()
 +                failed_approaches = set()
@@ -132,7 +133,7 @@
                  while True:
                      self._check_goal(goal)
                      if crossing is None:
-@@ -379,6 +422,9 @@
+@@ -403,6 +446,9 @@
                              result = self._navigate(goal, request, monitor=True)
                              break
                          except TunnelCrossing as handoff:
@@ -140,12 +141,12 @@
 +                                retries += 1
 +                                continue
                              crossing = handoff.name, handoff.tunnel, handoff.direction
+                             planned_path = handoff.path
                              self.get_logger().info(f"Planned route uses {handoff.name}; switching to folded passage")
-                     pose = self._pose()
-@@ -396,8 +442,24 @@
-                         try:
-                             self._approach(goal, tunnel, direction, advance)
+@@ -423,8 +469,24 @@
+                             self._approach(goal, tunnel, direction, advance, already_folded=already_folded)
                          except TunnelCrossing as error:
+                             posture_requested = False
 +                            if self._recheck_detour(goal, error, retries, recheck_deadline):
 +                                retries += 1
 +                                crossing = None  # Replan to the original goal before rejecting this entry.
@@ -167,20 +168,20 @@
                                  self.get_logger().info(f"Route to {name} entry requires {error.name} first")
                                  crossing = error.name, error.tunnel, error.direction
                              else:
-@@ -405,6 +467,7 @@
-                                 crossing = name, tunnel, direction
+@@ -433,6 +495,7 @@
                              continue
                          except EntryUnavailable as error:
+                             posture_requested = False
 +                            failed_approaches.add((name, direction))
                              unavailable_entries.add((name, direction))
                              self.get_logger().warning(f"Cannot approach {name} entry ({direction:+d}): {error}")
                              crossing = name, tunnel, direction
-@@ -416,6 +479,8 @@
-                     self._request_posture(False)
-                     posture_requested = False
+@@ -441,6 +504,8 @@
+                     self._wait(goal, advance, 90., "tunnel crossing timed out", interval=.02)
+                     self._set_passage_owner(False)
                      completed_crossings.add((name, direction))
 +                    recheck_deadline = self._now() + RECHECK_WINDOW
 +                    failed_approaches.clear()
                      unavailable_entries.clear()
-                     pose = self._pose()
-                     crossing = self._home_crossing((pose.position.x, pose.position.y), target_xy, completed_crossings)
+                     pose = self._pose().position
+                     position = pose.x, pose.y

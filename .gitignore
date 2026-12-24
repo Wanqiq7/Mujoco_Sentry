@@ -103,6 +103,7 @@ ci/
 !/QUICKSTART.md
 !/licenses/GLFW.md
 !/README.md
+!/assets/worlds/rmuc-2027/README.md
 !/native/README.md
 !/scripts/package-readme.md
 !/scripts/ros-readme.md

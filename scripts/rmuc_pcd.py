@@ -9,10 +9,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def generate(directory):
+def generate(directory, mesh_name="rmuc_2026.obj"):
     import numpy as np
 
-    mesh = directory / "rmuc_2026.obj"
+    mesh = directory / mesh_name
     target = directory / "map.pcd"
     with mesh.open() as stream:
         vertices = np.array([s.split()[1:] for s in stream if s.startswith("v ")], float)
@@ -48,12 +48,13 @@ if __name__ == "__main__":
     source = args.directory / "SOURCE"
     provenance = json.loads(source.read_text())
     resources = provenance["map_resources"]
+    mesh_name = "rmuc_2027.obj" if provenance.get("format") == "rmuc-2027-v1" else "rmuc_2026.obj"
     if args.check:
         record = resources["map.pcd"]
-        if (record["source"] != "rmuc_2026.obj" or
-                record["source_sha256"] != digest(args.directory / "rmuc_2026.obj") or
+        if (record["source"] != mesh_name or
+                record["source_sha256"] != digest(args.directory / mesh_name) or
                 record["sha256"] != digest(args.directory / "map.pcd")):
-            parser.error("Stale RMUC map. Run python3 scripts/rmuc_pcd.py assets/worlds/rmuc-2026")
+            parser.error(f"Stale RMUC map in {args.directory}")
     else:
-        resources["map.pcd"] = generate(args.directory)
+        resources["map.pcd"] = generate(args.directory, mesh_name)
         source.write_text(json.dumps(provenance, indent=2) + "\n")

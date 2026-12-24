@@ -46,7 +46,7 @@ def navigation_templates(args, arguments, simulation):
     paths = [config_dir / "point_lio_sim.yaml"]
     if args.phase in ("navigation", "full"):
         paths.append(Path(get_package_share_directory("navi2")) / "params/sentry1.yaml")
-    if args.world == "rmuc-2026" or args.phase in ("navigation", "full"):
+    if args.world in ("rmuc-2026", "rmuc-2027") or args.phase in ("navigation", "full"):
         paths.append(config_dir / "gicp_sim.yaml")
         assets = Path(sys.argv[0]).resolve().parents[1] / "share/sentry/assets"
         model_dir = None
@@ -56,7 +56,7 @@ def navigation_templates(args, arguments, simulation):
             elif key == "--model-dir":
                 model_dir = args.output / value
         worlds = (model_dir.parent if model_dir else assets) / "worlds"
-        if args.world == "rmuc-2026":
+        if args.world in ("rmuc-2026", "rmuc-2027"):
             # The stock RMUC mission starts on the left. A custom start has
             # no implied side. Never pass spawn coordinates to localization.
             custom = "spawn-x" in (yaml.safe_load(simulation) or {}) or any(
@@ -66,7 +66,7 @@ def navigation_templates(args, arguments, simulation):
                 templates["rmuc_start_side"] = "left"
             resource = worlds / args.world
             paths.append(resource / "map.yaml")
-            if args.phase == "full":
+            if args.phase == "full" and args.world == "rmuc-2026":
                 paths.append(resource / "world.yaml")
         else:
             # Freeze only static course geometry alongside the launch inputs.

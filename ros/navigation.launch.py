@@ -79,8 +79,11 @@ def build(output, phase, world, templates, gamepad=False):
         transform("body", "mid360_imu"),
         transform("body", "mid360"),
     ]
-    if world == "rmuc-2026":
-        resource = assets / "worlds/rmuc-2026"
+    rmuc = world in ("rmuc-2026", "rmuc-2027")
+    # No surveyed folding passages for 2027. Keep direct navigation action routing.
+    use_tunnels = phase == "full" and world != "rmuc-2027"
+    if rmuc:
+        resource = assets / "worlds" / world
         map_file = output / "map.yaml"
         metadata = yaml.safe_load(templates["map.yaml"])
         metadata["image"] = str(resource / metadata["image"])
@@ -99,7 +102,7 @@ def build(output, phase, world, templates, gamepad=False):
             create_simple_map(output)
         target = output / "scene.pcd"
         write_scene_map(templates["scene.xml"], target, templates["terrain"])
-    if world == "rmuc-2026" or phase in ("navigation", "full"):
+    if rmuc or phase in ("navigation", "full"):
         params = yaml.safe_load(templates["gicp_sim.yaml"])
         gicp = params["gicp_relocalization_node"]["ros__parameters"]
         # Only field priors configured before the run may constrain GICP.
@@ -110,15 +113,16 @@ def build(output, phase, world, templates, gamepad=False):
             enable_continuous_relocalization=True,
             timeout_seconds=30.0,
         )
-        if world != "rmuc-2026":
+        if not rmuc:
             # Let the first scans cover several directions before accepting a
             # global match in compact courses with repeated wall geometry.
             gicp["recovery"].update(source_min_frames=4, source_max_frames=6, init_confirm_windows=3)
         side = os.environ.get("SENTRY_RMUC_START_SIDE", templates.get("rmuc_start_side"))
-        if world == "rmuc-2026" and side == "left":
-            gicp["recovery"]["cold_start_region_bounds"] = [0.0, 14.6, -1.0, 16.0]
-        elif world == "rmuc-2026" and side == "right":
-            gicp["recovery"]["cold_start_region_bounds"] = [14.6, 29.2, -1.0, 16.0]
+        half = 14.0 if world == "rmuc-2027" else 14.6
+        if rmuc and side == "left":
+            gicp["recovery"]["cold_start_region_bounds"] = [0.0, half, -1.0, 16.0]
+        elif rmuc and side == "right":
+            gicp["recovery"]["cold_start_region_bounds"] = [half, 2 * half, -1.0, 16.0]
         gicp["results"] = {"enable": True, "path": str(output / "gicp-results.csv")}
         parameters = output / "gicp.yaml"
         parameters.write_text(yaml.safe_dump(params))
@@ -216,7 +220,7 @@ def build(output, phase, world, templates, gamepad=False):
                 "params_file": str(parameters),
             }.items(),
         )
-        if phase == "full":
+        if use_tunnels:
             navigation = GroupAction(
                 [
                     SetRemap(
@@ -301,7 +305,7 @@ def build(output, phase, world, templates, gamepad=False):
                 output="screen",
             ))
         if gamepad:
-            if phase != "full":
+            if not use_tunnels:
                 navigation = GroupAction([
                     SetRemap(src=PUBLIC_NAVIGATION_ACTION, dst=HANDOVER_NAVIGATION_ACTION),
                     navigation,
@@ -317,7 +321,7 @@ def build(output, phase, world, templates, gamepad=False):
                 executable=sys.executable,
                 arguments=[str(Path(__file__).with_name("navigation_control.py"))],
                 parameters=[{"use_sim_time": True, "executor_action": (
-                    EXECUTOR_NAVIGATION_ACTION if phase == "full" else
+                    EXECUTOR_NAVIGATION_ACTION if use_tunnels else
                     HANDOVER_NAVIGATION_ACTION if gamepad else PUBLIC_NAVIGATION_ACTION
                 )}],
                 output="screen",
@@ -331,7 +335,7 @@ def build(output, phase, world, templates, gamepad=False):
                         "input_frame": "camera_init",
                         "predict_body_yaw": True,
                         "output_topic": "/sim/gamepad/backend_velocity" if gamepad else "/sim/cmd_vel",
-                        "tunnel_passage": phase == "full",
+                        "tunnel_passage": use_tunnels,
                     }
                 ],
                 output="screen",

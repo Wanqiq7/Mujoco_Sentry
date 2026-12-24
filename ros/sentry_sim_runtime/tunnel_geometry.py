@@ -172,6 +172,31 @@ class PassageTunnel(Tunnel):
         return result
 
 
+def select_planned_crossing(tunnels, path, completed_crossings=()):
+    if not path:
+        return None
+    crossings = []
+    for name, tunnel in tunnels.items():
+        crossing = tunnel.planned_crossing(path)
+        if crossing is not None:
+            entry_index, direction = crossing
+            if (name, direction) not in completed_crossings:
+                crossings.append((entry_index, name, tunnel, direction))
+    first = min(crossings, key=lambda crossing: crossing[0], default=None)
+    return first[1:] if first is not None else None
+
+
+def next_planned_crossing(tunnels, position, path, completed_crossings):
+    crossing = select_planned_crossing(tunnels, path, completed_crossings)
+    if crossing is not None:
+        _, tunnel, direction = crossing
+        entry = tunnel.west_entry if direction > 0 else tunnel.east_entry
+        entry_xy = tunnel.map_coordinates(entry, tunnel.cross_track_center)
+        if math.dist(position, entry_xy) <= 4.0:
+            return crossing
+    return None
+
+
 def select_crossing(tunnels, start, target, path=()):
     for name, tunnel in tunnels.items():
         if tunnel.inside(*start):
@@ -190,14 +215,7 @@ def select_crossing(tunnels, start, target, path=()):
                 raise PassageFailed(f"select a goal beyond one of the {name} tunnel exits")
             return name, tunnel, direction
     if path:
-        crossings = []
-        for name, tunnel in tunnels.items():
-            crossing = tunnel.planned_crossing(path)
-            if crossing is not None:
-                entry_index, direction = crossing
-                crossings.append((entry_index, name, tunnel, direction))
-        first = min(crossings, key=lambda crossing: crossing[0], default=None)
-        return first[1:] if first is not None else None
+        return select_planned_crossing(tunnels, path)
     for name, tunnel in tunnels.items():
         direction = tunnel.direction(start, target)
         if direction:

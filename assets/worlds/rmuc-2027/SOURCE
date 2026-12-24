@@ -1,0 +1,22 @@
+{
+  "format": "rmuc-2027-v1",
+  "source": "RMUC_2027map_unity",
+  "source_file": "Project/Assets/Field/field_geometry_m.ply",
+  "source_sha256": "794d1736e76f3092f08aa268097fc1cfa3e39cd4d6a034b86b19f72229681076",
+  "vertex_cluster_m": 0.008,
+  "source_vertices": 7048495,
+  "source_triangles": 7071310,
+  "derived_triangles": 461321,
+  "derived_vertices": 191279,
+  "map_resources": {
+    "map.pcd": {
+      "source": "rmuc_2027.obj",
+      "source_sha256": "2f9932389b4cccd404afb40b7f4da35dc9b9b5f542b5fc2fd38947b62d166b29",
+      "sha256": "7bfe0efdd101a398d6eb2389fc2c0d53cdfa89b27b1c7110c55c80a0c1f76e8c",
+      "sampling": "triangle area, uniform barycentric, PCG64",
+      "seed": 2026,
+      "points": 1000093
+    }
+  },
+  "map_ready": false
+}

@@ -79,13 +79,14 @@ find_package(PNG REQUIRED)
 add_executable(sentry-sim native/app/main.cpp native/app/app.cpp native/app/viewer.cpp)
 target_link_libraries(sentry-sim PRIVATE sentry_session sentry_gamepad glfw OpenGL::GL OpenGL::EGL PNG::PNG)
 enable_testing()
+add_test(NAME map-rmuc-2027 COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/navigation/test_rmuc2027.py")
 add_test(NAME gimbal-calibration-consistency COMMAND "${Python3_EXECUTABLE}"
   "${firmware_root}/tools/tests/gimbal_autoaim/test_config.py"
   --simulation-root "${PROJECT_SOURCE_DIR}")
 add_executable(sentry-sensor-step-check tests/sensor_step_test.cpp native/app/app.cpp)
 target_include_directories(sentry-sensor-step-check PRIVATE native/app)
 target_link_libraries(sentry-sensor-step-check PRIVATE sentry_session sentry_gamepad)
-foreach(scene IN ITEMS flat template rmuc-2026)
+foreach(scene IN ITEMS flat template rmuc-2026 rmuc-2027)
   add_test(NAME sensor-step-${scene} COMMAND sentry-sensor-step-check
     --assets "${PROJECT_SOURCE_DIR}/assets" --config "${PROJECT_SOURCE_DIR}/config/simulation.yaml"
     --scene ${scene} --xml "${CMAKE_CURRENT_BINARY_DIR}/sensor-step-${scene}.xml"
@@ -98,7 +99,7 @@ target_include_directories(sentry-full-input-probe PRIVATE native/full)
 add_dependencies(sentry-full-startup-check sentry-full-input-probe)
 target_include_directories(sentry-full-startup-check PRIVATE native/app)
 target_link_libraries(sentry-full-startup-check PRIVATE sentry_session sentry_gamepad)
-foreach(scene IN ITEMS flat rmuc-2026)
+foreach(scene IN ITEMS flat rmuc-2026 rmuc-2027)
   add_test(NAME full-startup-${scene} COMMAND sentry-full-startup-check
     --assets "${PROJECT_SOURCE_DIR}/assets" --config "${PROJECT_SOURCE_DIR}/config/simulation.yaml"
     --scene ${scene} --xml "${CMAKE_CURRENT_BINARY_DIR}/full-startup-${scene}.xml"
@@ -204,13 +205,18 @@ install(TARGETS sentry-sim sentry-firmware RUNTIME DESTINATION libexec)
 install(TARGETS sentry-launch RUNTIME DESTINATION bin)
 install(PROGRAMS scripts/sentry-standalone DESTINATION libexec)
 install(FILES scripts/rmuc_pcd.py DESTINATION bin)
-set(rmuc_dir "${PROJECT_SOURCE_DIR}/assets/worlds/rmuc-2026")
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rmuc-map.checked"
-  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/rmuc_pcd.py" --check "${rmuc_dir}"
-  COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/rmuc-map.checked"
-  DEPENDS scripts/rmuc_pcd.py "${rmuc_dir}/SOURCE" "${rmuc_dir}/map.pcd" "${rmuc_dir}/rmuc_2026.obj"
-  VERBATIM)
-add_custom_target(check-rmuc-map ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rmuc-map.checked")
+foreach(year IN ITEMS 2026 2027)
+  set(rmuc_dir "${PROJECT_SOURCE_DIR}/assets/worlds/rmuc-${year}")
+  set(stamp "${CMAKE_CURRENT_BINARY_DIR}/rmuc-${year}-map.checked")
+  add_custom_command(OUTPUT "${stamp}"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/rmuc_pcd.py" --check "${rmuc_dir}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+    DEPENDS scripts/rmuc_pcd.py "${rmuc_dir}/SOURCE" "${rmuc_dir}/map.pcd" "${rmuc_dir}/rmuc_${year}.obj"
+    VERBATIM)
+  list(APPEND rmuc_checks "${stamp}")
+endforeach()
+add_custom_target(check-rmuc-map ALL DEPENDS ${rmuc_checks})
+install(PROGRAMS scripts/convert-rmuc2027.py DESTINATION bin RENAME sentry-convert-rmuc2027)
 install(PROGRAMS scripts/convert-rmuc DESTINATION bin RENAME sentry-convert-rmuc)
 install(DIRECTORY assets/cad assets/lidar assets/worlds DESTINATION share/sentry/assets
   PATTERN "__pycache__" EXCLUDE)

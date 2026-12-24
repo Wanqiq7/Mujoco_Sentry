@@ -158,7 +158,7 @@ Options options(int argc, char** argv, bool use_firmware_control) {
              "  --lidar-backend warp|cpu\n"
              "  --no-lidar --lidar-ply FILE (latest MID360 scan, world frame)\n"
              "  --model-dir DIR --xml FILE --rebuild-xml --full-mesh --generate-only\n"
-             "  --scene template|flat|simple|simple-tunnel|rmuc-2026|FILE\n"
+             "  --scene template|flat|simple|simple-tunnel|rmuc-2026|rmuc-2027|FILE\n"
              "  --launch-config YAML (installed launcher: select navigation mode)\n"
              "  --config YAML (simulation settings)\n"
              "  --mode dynamics|kinematic --chassis-spin RAD/S --variable-rotor --rotor-seed N\n"

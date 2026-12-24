@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ros"))
-from sentry_sim_runtime.tunnel_geometry import PassageTunnel, select_crossing
+from sentry_sim_runtime.tunnel_geometry import PassageTunnel, next_planned_crossing, select_crossing
 
 
 class TunnelCrossingTest(unittest.TestCase):
@@ -31,6 +31,19 @@ class TunnelCrossingTest(unittest.TestCase):
 
     def test_new_goal_without_a_path_still_clears_approach(self):
         self.assertEqual(self.crossing(self.apron), ("home_left", self.tunnel, 1))
+
+    def test_continues_to_the_next_nearby_tunnel_on_the_plan(self):
+        left = PassageTunnel(0.8, 4.35, 1.45, 3.2, 2.021, 2.374, 9.48, 10.24, axis="y")
+        right = PassageTunnel(12.35, 17.1, 13.2, 16.35, 15.332, 15.682, 1.15, 1.9)
+        tunnels = {"lower_left": left, "lower_right": right}
+        start, exit_left = (9.9, 5.2), (9.9, 1.45)
+        path = (start, exit_left, (12.35, 1.48), (17.95, 1.48))
+        completed = {("lower_left", -1)}
+        self.assertEqual(next_planned_crossing(tunnels, exit_left, path, completed),
+                         ("lower_right", right, 1))
+        self.assertIsNone(next_planned_crossing(tunnels, start, path, completed))
+        completed.add(("lower_right", 1))
+        self.assertIsNone(next_planned_crossing(tunnels, exit_left, path, completed))
 
 
 if __name__ == "__main__":

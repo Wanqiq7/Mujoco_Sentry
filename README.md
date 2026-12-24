@@ -25,7 +25,7 @@
 
 复用 `--xml` 时，模型的地形参数必须与当前配置一致，否则程序明确报错；用 `--rebuild-xml` 更新视觉模型和接触地形。
 
-模板场景与 RMUC 2026 共用机器人模型、机械限位、椭球轮地接触和物理求解配置。
+模板场景、RMUC 2026 和 RMUC 2027 共用机器人模型、机械限位、椭球轮地接触和物理求解配置。
 轮地接触使用 implicitfast 积分器和 elliptic 摩擦锥，Session 每步按轮轴校正摩擦切向。
 滚子采用等效柔性接触，受压时接触阻抗逐渐增大。默认参数来自仿真对照，尚未用实车轮载和压缩量标定。
 复用旧场景 XML 时请加 `--rebuild-xml` 更新接触参数。
@@ -36,15 +36,18 @@ CSV 末尾的 `normal_rf_n`、`normal_lf_n`、`normal_lb_n` 和 `normal_rb_n` �
 运行 `ctest --test-dir build -R wheel-contact -V` 可按 1 ms 步长检查静载、平缓路面卸载、悬空滚阻、重置及两侧坡道通行。
 
 ```sh
-./run.bash                         # 默认模板地面和坡台
+./run.bash                         # 当前导航配置默认使用 RMUC 2026
 ./run.bash --scene rmuc-2026        # RMUC 地图及其默认出生位姿
-./run.bash --scene flat --headless --no-lidar --duration 10
+./run.bash --scene rmuc-2027 --phase navigation --gui --rviz --lidar --no-gamepad
+./run.bash --scene flat --phase bridge --headless --no-lidar --duration 10
 ```
 
 `assets/worlds/scenes.yaml` 维护场景几何入口和默认出生位姿。`--world` 是 `--scene`
 的别名，在独立和 ROS 启动时均生效。导航资源随所选场景解析。
 仿真配置文件中的出生坐标可覆盖场景默认值，命令行 `--spawn-x`、`--spawn-y`、
-`--spawn-z`、`--spawn-yaw` 优先级最高。两个入口默认均选择模板场景。
+`--spawn-z`、`--spawn-yaw` 优先级最高。导航和 full 默认选择 RMUC 2026，独立模式默认选择模板场景。
+
+RMUC 2027 的地图来源、转换参数和通行限制见 [场地说明](assets/worlds/rmuc-2027/README.md)。
 
 `--config`读取独立的仿真配置，不在运行时读取固件 YAML。控制策略使用固件生成入口中的完整正式配置，模型数值继续由仿真维护。默认启用功率裁剪，无指定裁判输入时走离线策略。公开启动入口不接受共享参数覆盖。`.run.txt` 记录本次运行的场景输入与配置。物理与控制周期固定为 1 ms（1 kHz），每周期刷新轮地接触并推进一次物理积分。
 

@@ -8,7 +8,6 @@
 #include <future>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <thread>
 #include <tuple>
 
@@ -40,7 +39,6 @@ using Twist = geometry_msgs::msg::Twist;
 using Bool = std_msgs::msg::Bool;
 using String = std_msgs::msg::String;
 using Condition = std::function<bool()>;
-using Entries = std::set<std::pair<std::string, int>>;
 using SteadyClock = std::chrono::steady_clock;
 constexpr std::array recheck_pauses{.4, .65, .95, 1.2};
 constexpr double recheck_window = 5.;
@@ -49,15 +47,16 @@ struct EntryUnavailable : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+struct SearchPath {
+  int64_t stamp = -1;
+  Path points;
+};
+
 struct TunnelHandoff {
   Crossing crossing;
   bool canceled;
   std::optional<std::pair<double, double>> detour;
-};
-
-struct SearchPath {
-  int64_t stamp = -1;
-  Path points;
+  std::shared_ptr<const SearchPath> path;
 };
 
 struct ChassisPose {
@@ -394,7 +393,7 @@ class TunnelNavigation : public rclcpp::Node {
                   }
                   const auto code = stop_navigation(goal, child, result, "tunnel handoff");
                   if (code == Code::SUCCEEDED) return result.get();
-                  TunnelHandoff handoff{*crossing, code == Code::CANCELED, std::nullopt};
+                  TunnelHandoff handoff{*crossing, code == Code::CANCELED, std::nullopt, path};
                   if (tunnel_time_ && handoff.canceled) {
                     const double direct = distance(start, target);
                     double length = 0.;
@@ -526,8 +525,8 @@ class TunnelNavigation : public rclcpp::Node {
     };
   }
 
-  void approach(const Goal &goal, const Tunnel &tunnel, int direction, const Condition &advance) {
-    bool requested = false;
+  void approach(const Goal &goal, const Tunnel &tunnel, int direction, const Condition &advance, bool already_folded) {
+    bool requested = already_folded;
     const Condition capture = [&] {
       const auto sample = chassis_pose();
       const auto [along, across] = tunnel.coordinates(position(sample.pose));
@@ -598,6 +597,7 @@ class TunnelNavigation : public rclcpp::Node {
          "localized chassis pose unavailable before navigation", true);
     const Point target = position(request.pose.pose);
     auto crossing = select_crossing(tunnels_, position(chassis_pose().pose), target, {});
+    std::shared_ptr<const SearchPath> planned_path;
     Entries unavailable, completed, failed_approaches;
     bool retried_entry = false;
     size_t retries = 0;
@@ -613,6 +613,7 @@ class TunnelNavigation : public rclcpp::Node {
             continue;
           }
           crossing = handoff.crossing;
+          planned_path = handoff.path;
           RCLCPP_INFO(get_logger(), "Planned route uses %s; switching to folded passage",
                       crossing->tunnel->name.c_str());
         }
@@ -624,13 +625,15 @@ class TunnelNavigation : public rclcpp::Node {
       const auto &[tunnel, direction] = *crossing;
       const auto name = tunnel->name.c_str();
       const bool inside = tunnel->inside(start);
+      const bool already_folded = posture_requested;
       posture_requested = true;
       const auto advance = passage_step(goal, *tunnel, direction, inside);
       if (!inside) {
         RCLCPP_INFO(get_logger(), "Navigating to %s tunnel entry (direction %+d)", name, direction);
         try {
-          approach(goal, *tunnel, direction, advance);
+          approach(goal, *tunnel, direction, advance, already_folded);
         } catch (const TunnelHandoff &handoff) {
+          posture_requested = false;
           if (recheck_detour(goal, handoff, retries, recheck_deadline)) {
             ++retries;
             crossing.reset();  // Replan to the original goal before rejecting this entry.
@@ -653,6 +656,7 @@ class TunnelNavigation : public rclcpp::Node {
           }
           continue;
         } catch (const EntryUnavailable &error) {
+          posture_requested = false;
           failed_approaches.insert(crossing->key());
           unavailable.insert(crossing->key());
           RCLCPP_WARN(get_logger(), "Cannot approach %s entry (%+d): %s", name, direction, error.what());
@@ -661,15 +665,28 @@ class TunnelNavigation : public rclcpp::Node {
       }
       RCLCPP_INFO(get_logger(), "Crossing tunnel at %g m/s: %s (%+d)", passage_speed_, name, direction);
       wait(goal, advance, 90s, "tunnel crossing timed out", false, 20ms);
-      RCLCPP_INFO(get_logger(), "Cleared tunnel %s; restoring normal posture", name);
       set_passage_owner(false);
-      request_posture(false);
-      posture_requested = false;
       completed.insert(crossing->key());
       if (tunnel_time_) recheck_deadline = now().seconds() + recheck_window;
       failed_approaches.clear();
       unavailable.clear();
-      crossing = home_crossing(position(chassis_pose().pose), target, completed);
+      const Point exit = position(chassis_pose().pose);
+      crossing = home_crossing(exit, target, completed);
+      if (!crossing && planned_path) {
+        if (const auto next = select_planned_crossing(tunnels_, planned_path->points, completed)) {
+          const auto *next_tunnel = next->tunnel;
+          const Point entry = next_tunnel->coordinates({next_tunnel->entry(next->direction), next_tunnel->center});
+          if (distance(exit, entry) <= 4.) crossing = next;
+        }
+      }
+      if (crossing) {
+        RCLCPP_INFO(get_logger(), "Cleared tunnel %s; keeping folded posture for %s (%+d)",
+                    name, crossing->tunnel->name.c_str(), crossing->direction);
+      } else {
+        RCLCPP_INFO(get_logger(), "Cleared tunnel %s; restoring normal posture", name);
+        request_posture(false);
+        posture_requested = false;
+      }
     }
   }
 

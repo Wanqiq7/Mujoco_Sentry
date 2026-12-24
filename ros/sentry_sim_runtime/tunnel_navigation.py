@@ -10,7 +10,9 @@ from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Pose, Twist
 from ros_interfaces.action import NavigateToPose
 from sentry_integration.posture_feedback import posture_sample
-from sentry_sim_runtime.tunnel_geometry import HOME_GOAL_RADIUS, PassageFailed, Tunnel, select_crossing, wrap
+from sentry_sim_runtime.tunnel_geometry import (
+    HOME_GOAL_RADIUS, PassageFailed, Tunnel, next_planned_crossing, select_crossing, wrap,
+)
 from sentry_sim_runtime.passage_control import PassageControl, approach_distances, should_fold
 from sentry_sim_runtime.interfaces import PUBLIC_NAVIGATION_ACTION, EXECUTOR_NAVIGATION_ACTION
 from nav_msgs.msg import Odometry, Path
@@ -33,7 +35,8 @@ class EntryUnavailable(RuntimeError):
 
 
 class TunnelCrossing(Exception):
-    def __init__(self, name, tunnel, direction):
+    def __init__(self, name, tunnel, direction, *, path=()):
+        self.path = path
         self.name = name
         self.tunnel = tunnel
         self.direction = direction
@@ -221,7 +224,7 @@ class TunnelNavigation(Node):
                                     status = self._stop_navigation(goal, child, result, "tunnel handoff")
                                     if status == GoalStatus.STATUS_SUCCEEDED:
                                         return result.result()
-                                    raise TunnelCrossing(*crossing)
+                                    raise TunnelCrossing(*crossing, path=path)
                 if approach:
                     advance = approach()
                     if advance:
@@ -346,8 +349,8 @@ class TunnelNavigation(Node):
 
         return advance
 
-    def _approach(self, goal, tunnel, direction, advance):
-        requested = False
+    def _approach(self, goal, tunnel, direction, advance, *, already_folded=False):
+        requested = already_folded
 
         def capture():
             nonlocal requested
@@ -390,6 +393,7 @@ class TunnelNavigation(Node):
                            "localized chassis pose unavailable before navigation", transport=True)
                 pose = self._pose()
                 crossing = self._crossing((pose.position.x, pose.position.y), target_xy)
+                planned_path = ()
                 unavailable_entries = set()
                 completed_crossings = set()
                 while True:
@@ -400,6 +404,7 @@ class TunnelNavigation(Node):
                             break
                         except TunnelCrossing as handoff:
                             crossing = handoff.name, handoff.tunnel, handoff.direction
+                            planned_path = handoff.path
                             self.get_logger().info(f"Planned route uses {handoff.name}; switching to folded passage")
                     pose = self._pose()
                     position = pose.position.x, pose.position.y
@@ -409,13 +414,15 @@ class TunnelNavigation(Node):
                             position, target_xy, unavailable_entries | completed_crossings
                         )
                     inside = tunnel.inside(*position)
+                    already_folded = posture_requested
                     posture_requested = True
                     advance = self._passage_step(goal, tunnel, direction, inside)
                     if not inside:
                         self.get_logger().info(f"Navigating to {name} tunnel entry (direction {direction:+d})")
                         try:
-                            self._approach(goal, tunnel, direction, advance)
+                            self._approach(goal, tunnel, direction, advance, already_folded=already_folded)
                         except TunnelCrossing as error:
+                            posture_requested = False
                             unavailable_entries.add((name, direction))
                             if error.name != name:
                                 self.get_logger().info(f"Route to {name} entry requires {error.name} first")
@@ -425,20 +432,30 @@ class TunnelNavigation(Node):
                                 crossing = name, tunnel, direction
                             continue
                         except EntryUnavailable as error:
+                            posture_requested = False
                             unavailable_entries.add((name, direction))
                             self.get_logger().warning(f"Cannot approach {name} entry ({direction:+d}): {error}")
                             crossing = name, tunnel, direction
                             continue
                     self.get_logger().info(f"Crossing tunnel at {self._passage_speed:g} m/s: {name} ({direction:+d})")
                     self._wait(goal, advance, 90., "tunnel crossing timed out", interval=.02)
-                    self.get_logger().info(f"Cleared tunnel {name}; restoring normal posture")
                     self._set_passage_owner(False)
-                    self._request_posture(False)
-                    posture_requested = False
                     completed_crossings.add((name, direction))
                     unavailable_entries.clear()
-                    pose = self._pose()
-                    crossing = self._home_crossing((pose.position.x, pose.position.y), target_xy, completed_crossings)
+                    pose = self._pose().position
+                    position = pose.x, pose.y
+                    crossing = self._home_crossing(position, target_xy, completed_crossings)
+                    if crossing is None:
+                        crossing = next_planned_crossing(self.tunnels, position, planned_path, completed_crossings)
+                    if crossing is not None:
+                        next_name, _, next_direction = crossing
+                        self.get_logger().info(
+                            f"Cleared tunnel {name}; keeping folded posture for {next_name} ({next_direction:+d})"
+                        )
+                    else:
+                        self.get_logger().info(f"Cleared tunnel {name}; restoring normal posture")
+                        self._request_posture(False)
+                        posture_requested = False
             if result.status == GoalStatus.STATUS_SUCCEEDED:
                 goal.succeed()
             else:

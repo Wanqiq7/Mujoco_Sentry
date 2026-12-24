@@ -14,6 +14,9 @@ simple-tunnel:
 rmuc-2026:
   file: rmuc-2026/rmuc_2026.xml
   spawn: {x: 4.6, y: 7.3, z: 0.143, yaw: 0.04}
+rmuc-2027:
+  file: rmuc-2027/rmuc_2027.xml
+  spawn: {x: 4.6, y: 7.5, z: 0.037, yaw: 0.04}
 slalom:
   file: slalom.xml
   spawn: {x: 2, y: 1, z: 0.037, yaw: 0}
