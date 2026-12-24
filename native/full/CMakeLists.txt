@@ -9,7 +9,24 @@ file(REAL_PATH "${FIRMWARE_ROOT}" FIRMWARE_ROOT)
 set(LIBXR_ROOT "${FIRMWARE_ROOT}/Middlewares/Third_Party/LibXR")
 find_program(XROBOT xrobot REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(LIBXR_SYSTEM linux CACHE STRING "" FORCE)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND LIBXR_SYSTEM STREQUAL "mujoco")
+  # Stage only the new system layer alongside the firmware's pinned LibXR sources.
+  set(SENTRY_MUJOCO_SYSTEM "" CACHE PATH "Path to LibXR/system/mujoco")
+  if(NOT EXISTS "${SENTRY_MUJOCO_SYSTEM}/CMakeLists.txt")
+    message(FATAL_ERROR "Set SENTRY_MUJOCO_SYSTEM to the LibXR system/mujoco directory")
+  endif()
+  set(staging "${CMAKE_CURRENT_BINARY_DIR}/libxr-source")
+  file(MAKE_DIRECTORY "${staging}/system")
+  foreach(item IN ITEMS CMakeLists.txt cmake src lib driver)
+    file(CREATE_LINK "${LIBXR_ROOT}/${item}" "${staging}/${item}" SYMBOLIC)
+  endforeach()
+  file(CREATE_LINK "${SENTRY_MUJOCO_SYSTEM}" "${staging}/system/mujoco" SYMBOLIC)
+  set(LIBXR_ROOT "${staging}")
+  # The pinned config predates the host default for this platform.
+  set(LIBXR_SINGLE_CORE OFF CACHE BOOL "Use single-core concurrency alignment policy")
+else()
+  set(LIBXR_SYSTEM linux CACHE STRING "" FORCE)
+endif()
 set(LIBXR_DRIVER "" CACHE STRING "" FORCE)
 set(LIBXR_DEFAULT_SCALAR float CACHE STRING "" FORCE)
 set(LIBXR_NO_EIGEN ON)
@@ -25,14 +42,6 @@ target_compile_definitions(xr PUBLIC EIGEN_NO_IO)
 target_include_directories(xr PUBLIC "${LIBXR_ROOT}/lib/Eigen" "${LIBXR_ROOT}/driver/linux")
 # Use the official generated module list; no simulator module whitelist.
 include("${FIRMWARE_ROOT}/Modules/CMakeLists.txt")
-target_sources(xr PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../firmware/timebase.cpp")
-target_include_directories(xr PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../firmware")
-add_library(full_runtime ../firmware/runtime.cpp)
-target_include_directories(full_runtime PUBLIC ../firmware)
-target_link_libraries(full_runtime PUBLIC pthread)
-target_link_options(full_runtime INTERFACE -Wl,--wrap=pthread_create
-  -Wl,--wrap=clock_nanosleep -Wl,--wrap=syscall)
-target_link_libraries(xr PUBLIC full_runtime)
 add_custom_target(generate_firmware
   COMMAND "${Python3_EXECUTABLE}" "${FIRMWARE_ROOT}/tools/generate_application.py"
     --config User/RobotConfig/sentry.yaml --xrobot "${XROBOT}"
@@ -46,10 +55,24 @@ add_executable(sentry-firmware firmware_main.cpp application.cpp)
 add_dependencies(sentry-firmware generate_firmware)
 target_include_directories(sentry-firmware PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(sentry-firmware PRIVATE full_devices)
-target_link_options(sentry-firmware PRIVATE -Wl,--wrap=pthread_create
-  -Wl,--wrap=clock_nanosleep -Wl,--wrap=syscall -Wl,--wrap=clock_gettime)
+if(LIBXR_SYSTEM STREQUAL "linux")
+  target_sources(xr PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../firmware/timebase.cpp")
+  target_include_directories(xr PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../firmware")
+  add_library(full_runtime ../firmware/runtime.cpp)
+  target_include_directories(full_runtime PUBLIC ../firmware)
+  target_link_libraries(full_runtime PUBLIC pthread)
+  target_link_options(full_runtime INTERFACE -Wl,--wrap=pthread_create
+    -Wl,--wrap=clock_nanosleep -Wl,--wrap=syscall)
+  target_link_libraries(xr PUBLIC full_runtime)
+  target_link_options(sentry-firmware PRIVATE -Wl,--wrap=pthread_create
+    -Wl,--wrap=clock_nanosleep -Wl,--wrap=syscall -Wl,--wrap=clock_gettime)
+endif()
 target_compile_options(sentry-firmware PRIVATE -Wall -Wextra)
 set_target_properties(sentry-firmware PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+if(LIBXR_SYSTEM STREQUAL "mujoco")
+  return()  # Build the host separately with its Linux xr target.
+endif()
 
 set(MUJOCO_ROOT "$ENV{HOME}/.local/opt/mujoco-4.1.0" CACHE PATH "MuJoCo C SDK")
 find_path(MUJOCO_INCLUDE mujoco/mujoco.h HINTS "${MUJOCO_ROOT}/include" REQUIRED)

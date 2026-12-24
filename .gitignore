@@ -120,6 +120,7 @@ ci/
 !/tests/free_fall/
 !/tests/free_fall/README.md
 !/tests/full_runtime_test.py
+!/tests/full_firmware_compare.py
 !/native/full/README.md
 
 !/tests/full_session_test.cpp

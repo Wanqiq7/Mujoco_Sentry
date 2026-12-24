@@ -106,6 +106,33 @@ ROS 的 `/sim/firmware/tasks` 和 CSV 的 `firmware_tasks` 报告当前固件任
 
 ROS Reset 监督进程保存模型、虚拟接线和固件可执行文件的启动快照；会话重建不重新读取它们。
 
+## 手动对比 LibXR 系统层
+
+默认构建使用 Linux 系统层。候选构建只编译整车固件，沿用同一份固件锁定的 LibXR
+子模块，仅从相邻仓库引入 `../LibXR/system/mujoco`。按上文恢复固件并保存
+`receiver.yaml` 后，在工程根目录执行以下命令。每次运行都会创建新的构建和输出目录。
+
+```sh
+work=$(mktemp -d)
+cmake -S native/full -B "$work/linux" -DCMAKE_BUILD_TYPE=Release \
+  -DMUJOCO_ROOT="${MUJOCO_ROOT:-$HOME/.local/opt/mujoco-4.1.0}"
+cmake --build "$work/linux" --parallel 4 --target sentry-full-sim sentry-firmware
+cmake -S native/full -B "$work/mujoco" -DCMAKE_BUILD_TYPE=Release \
+  -DLIBXR_SYSTEM=mujoco -DSENTRY_MUJOCO_SYSTEM="$PWD/../LibXR/system/mujoco"
+cmake --build "$work/mujoco" --parallel 4 --target sentry-firmware
+
+FIRMWARE_A="$work/linux/sentry-firmware" FIRMWARE_B="$work/mujoco/sentry-firmware" \
+  "$work/linux/sentry-full-sim" --firmware "$PWD/tests/full_firmware_compare.py" \
+  --assets assets --wiring config/virtual_mc02.yaml --receiver-script receiver.yaml \
+  --steps 5500 --csv "$work/compare.csv" </dev/null
+```
+
+`--firmware` 指定宿主启动的程序。这里由对比脚本把同一份输入逐步交给 Linux（A）
+和候选（B），核对回复头、CAN 帧顺序与内容、各 UART 有效字节，再用 A 的回复推进物理世界。
+出现差异时脚本报告首个不一致的步号和字段。验收要求进程正常退出并打印 `Compared 5500 steps`。
+任务数单独统计，B 同步写日志且不轮询标准输入，预期比 A 少两个标准输入、输出任务。
+此检查只覆盖上述拨杆和断流脚本下的通信输出，不验证固件内部状态或导航行为。
+
 ## 无手柄启动与巡逻
 
 无手柄时，在线虚拟 SBUS 使用 SA 上、SB 中、SD 下，四个摇杆回中。SC 上档对应 AUTOPATROL，中档对应 COMMON，两档均保持发射安全。底盘保持 AUTONAV。
